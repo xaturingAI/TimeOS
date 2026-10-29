@@ -3,7 +3,10 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT is in active development. The builds on the [Releases](https://github.com/LiberNT/LiberNT/releases) page are Debug pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
+> TimeOS is a Fork of  LiberNT is in active development. The builds on the [Releases](https://github.com/LiberNT/LiberNT/releases) page are Debug pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
+> TimeOS mian Goal is get Linux packages working on A NT kernel Type, for Full Linux KernelAPI and Linux Kernel Drivers,  For full Desktop Env support such as wayland/xorg working,
+> There lots more plans to see what can turly be done on a Nt type kernel and building on Top, it we aim to still keep up with Windows 11 Compatible at the core of The OS why,
+> getting Linux Compatible as well  and more OS plan 
 
 <div align="center">
 
