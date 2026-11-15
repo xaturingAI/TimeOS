@@ -8,8 +8,8 @@
 
 #include <ntoskrnl.h>
 #include <internal/tmabi.h>
+#include "tmabi_linux_internal.h"
 #include "../tmfs/tmfs.h"
-#include "tmabi_linux_dynlink.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -26,16 +26,6 @@ NTSTATUS NTAPI TmLinuxWait4(_In_ LONG Pid, _Out_ PLONG Status, _In_ ULONG Option
 #define TM_LINUX_DEFAULT_STACK_SIZE (8 * 1024)  // 8KB
 #define TM_LINUX_DEFAULT_HEAP_SIZE (64 * 1024)  // 64KB
 
-/* Linux auxiliary vector types */
-#define AT_NULL          0
-#define AT_PHDR          3
-#define AT_PHENT         4
-#define AT_PHNUM         5
-#define AT_PAGESZ        6
-#define AT_BASE          7
-#define AT_ENTRY         9
-#define AT_RANDOM        25
-#define AT_EXECFN        31
 
 /*
  * ELF header structures for parsing ELF files (x86-64)
@@ -57,48 +47,13 @@ typedef struct {
     unsigned short e_shstrndx;
 } ELF64_EHDR;
 
-typedef struct {
-    unsigned int p_type;
-    unsigned int p_flags;
-    unsigned long long p_offset;
-    unsigned long long p_vaddr;
-    unsigned long long p_paddr;
-    unsigned long long p_filesz;
-    unsigned long long p_memsz;
-    unsigned long long p_align;
-} ELF64_PHDR;
 
 /*
  * Auxiliary vector entry
  */
-typedef struct {
-    unsigned long a_type;
-    unsigned long a_val;
-} AUXV_ENTRY;
+typedef TM_LINUX_AUXV_ENTRY AUXV_ENTRY;
 
-/*
- * Linux per-process data
- */
-typedef struct _TM_LINUX_PROCESS_DATA {
-    PVOID StackBase;
-    SIZE_T StackSize;
-    PVOID StackTop;
-    PVOID ImageBase;
-    SIZE_T ImageSize;
-    PVOID EntryPoint;          /* Original program entry point */
-    PVOID PhdrAddr;
-    ULONG PhdrNum;
-    PVOID ProgramBreak;
-    PTMFS_DENTRY CurrentWorkingDirectory;
-    PVOID ChildProcesses;
-    PVOID DynLinkContext;      /* Dynamic linker context for glibc support */
-    PVOID InterpreterBase;     /* Base address of dynamic linker (ld-linux) */
-    PVOID InterpreterEntry;    /* Entry point of dynamic linker */
-    BOOLEAN NeedsInterpreter;  /* TRUE if binary requires dynamic linker */
-    PVOID FsBase;              /* FS register base address for TLS (arch_prctl) */
-    PVOID EnvVars;             /* Environment variables block (NULL-separated strings) */
-    SIZE_T EnvVarsSize;        /* Size of environment variables block */
-} TM_LINUX_PROCESS_DATA, *PTM_LINUX_PROCESS_DATA;
+
 
 /*
  * Probe function for Linux ELF images.
@@ -178,8 +133,8 @@ TmLinuxLoadSegment(
         &SegmentBase,
         0,
         &SegmentSize,
-        MEM_COMMIT | MEM_RESERVE,
-        PAGE_READWRITE  /* Start with RW, will set protection later */
+        MEM_COMMIT,
+        PAGE_READWRITE
     );
     
     if (!NT_SUCCESS(Status))
@@ -194,7 +149,7 @@ TmLinuxLoadSegment(
         SourceData = (PVOID)((PUCHAR)ImageBase + Phdr->p_offset);
         
         /* Write the file data to the allocated memory */
-        Status = MmCopyVirtualMemory(
+        Status = TmLinuxCopyVm(
             PsGetCurrentProcess(),
             SourceData,
             Process,
@@ -254,7 +209,319 @@ TmLinuxLoadSegment(
  * Load image function for Linux ELF images.
  * Maps PT_LOAD segments and prepares the process for execution.
  */
+static NTSTATUS NTAPI TmAbiLinuxInitStandardFds(_In_ PVOID FdTable);
+
 static
+NTSTATUS
+TmLinuxBuildArgBlock(
+    _In_opt_ PCUNICODE_STRING CommandLine,
+    _Outptr_ PCHAR *Block,
+    _Out_ PULONG BlockLength,
+    _Out_ PULONG Argc,
+    _Out_writes_(TM_LINUX_MAX_ARGS) PULONG Offsets)
+{
+    ANSI_STRING Ansi = {0};
+    PCHAR Out;
+    ULONG In = 0, Pos = 0, Count = 0;
+    BOOLEAN InQuote;
+    NTSTATUS Status;
+
+    if (CommandLine != NULL && CommandLine->Length != 0)
+    {
+        Status = RtlUnicodeStringToAnsiString(&Ansi, CommandLine, TRUE);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
+    Out = ExAllocatePoolWithTag(PagedPool, Ansi.Length + 16, 'aLmT');
+    if (Out == NULL)
+    {
+        RtlFreeAnsiString(&Ansi);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    while (Count < TM_LINUX_MAX_ARGS)
+    {
+        while (In < Ansi.Length && (Ansi.Buffer[In] == ' ' || Ansi.Buffer[In] == '\t'))
+        {
+            In++;
+        }
+        if (In >= Ansi.Length)
+        {
+            break;
+        }
+        Offsets[Count] = Pos;
+        InQuote = FALSE;
+        while (In < Ansi.Length &&
+               (InQuote || (Ansi.Buffer[In] != ' ' && Ansi.Buffer[In] != '\t')))
+        {
+            CHAR c = Ansi.Buffer[In++];
+
+            if (c == '"')
+            {
+                InQuote = !InQuote;
+                continue;
+            }
+            if (Count == 0 && c == '\\')
+            {
+                c = '/';
+            }
+            Out[Pos++] = c;
+        }
+        Out[Pos++] = '\0';
+        Count++;
+    }
+
+    if (Count == 0)
+    {
+        RtlCopyMemory(Out, "linux-app", sizeof("linux-app"));
+        Offsets[0] = 0;
+        Pos = sizeof("linux-app");
+        Count = 1;
+    }
+
+    RtlFreeAnsiString(&Ansi);
+    *Block = Out;
+    *BlockLength = (Pos + 7) & ~7UL;
+    *Argc = Count;
+    return STATUS_SUCCESS;
+}
+
+typedef struct _TM_ELF_MAP
+{
+    ULONG_PTR Bias, Low, High, Phdr, Entry;
+    ULONG Phnum;
+    PCSTR Interp;
+} TM_ELF_MAP, *PTM_ELF_MAP;
+
+#define TM_ELF_PIE_BASE ((ULONG_PTR)0x555555550000ULL)
+
+static
+NTSTATUS
+TmLinuxMapElf(
+    _In_ HANDLE ProcessHandle,
+    _In_ PEPROCESS Process,
+    _In_reads_bytes_(FileSize) PVOID File,
+    _In_ SIZE_T FileSize,
+    _In_ ULONG_PTR Preferred,
+    _Out_ PTM_ELF_MAP Map)
+{
+    ELF64_EHDR *Ehdr = File;
+    ELF64_PHDR *Phdr;
+    ULONG_PTR SpanStart = (ULONG_PTR)-1, SpanEnd = 0, Bias = 0, Limit = (ULONG_PTR)MmHighestUserAddress;
+    ULONG_PTR ReserveBase;
+    SIZE_T ReserveSize;
+    PVOID Reserve;
+    NTSTATUS Status;
+    ULONG i;
+
+    RtlZeroMemory(Map, sizeof(*Map));
+    if (FileSize < sizeof(ELF64_EHDR) ||
+        Ehdr->e_ident[0] != 0x7f || Ehdr->e_ident[1] != 'E' || Ehdr->e_ident[2] != 'L' || Ehdr->e_ident[3] != 'F' ||
+        Ehdr->e_ident[4] != 2 || Ehdr->e_ident[5] != 1 || Ehdr->e_machine != 62 ||
+        (Ehdr->e_type != 2 && Ehdr->e_type != 3) ||
+        Ehdr->e_phentsize != sizeof(ELF64_PHDR) || Ehdr->e_phnum == 0 || Ehdr->e_phnum > 128 ||
+        Ehdr->e_phoff > FileSize || (SIZE_T)Ehdr->e_phnum * sizeof(ELF64_PHDR) > FileSize - Ehdr->e_phoff)
+    {
+        return STATUS_INVALID_IMAGE_FORMAT;
+    }
+    Phdr = (ELF64_PHDR *)((PUCHAR)File + Ehdr->e_phoff);
+
+    for (i = 0; i < Ehdr->e_phnum; i++)
+    {
+        if (Phdr[i].p_type == 3)
+        {
+            if (Phdr[i].p_offset > FileSize || Phdr[i].p_filesz > FileSize - Phdr[i].p_offset ||
+                Phdr[i].p_filesz < 2 || Phdr[i].p_filesz > 4096 ||
+                ((PUCHAR)File)[Phdr[i].p_offset + Phdr[i].p_filesz - 1] != 0)
+            {
+                return STATUS_INVALID_IMAGE_FORMAT;
+            }
+            if (Map->Interp == NULL)
+            {
+                Map->Interp = (PCSTR)File + Phdr[i].p_offset;
+            }
+            continue;
+        }
+        if (Phdr[i].p_type != 1)
+        {
+            continue;
+        }
+        if (Phdr[i].p_offset > FileSize || Phdr[i].p_filesz > FileSize - Phdr[i].p_offset ||
+            Phdr[i].p_filesz > Phdr[i].p_memsz || Phdr[i].p_memsz > Limit ||
+            Phdr[i].p_vaddr > Limit - Phdr[i].p_memsz ||
+            ((Phdr[i].p_offset ^ Phdr[i].p_vaddr) & (PAGE_SIZE - 1)) != 0 ||
+            (Ehdr->e_type == 2 && Phdr[i].p_vaddr < 0x10000))
+        {
+            return STATUS_INVALID_IMAGE_FORMAT;
+        }
+        SpanStart = min(SpanStart, (ULONG_PTR)(Phdr[i].p_vaddr & ~(ULONG64)(PAGE_SIZE - 1)));
+        SpanEnd = max(SpanEnd, (ULONG_PTR)((Phdr[i].p_vaddr + Phdr[i].p_memsz + PAGE_SIZE - 1) &
+                                           ~(ULONG64)(PAGE_SIZE - 1)));
+    }
+    if (SpanEnd == 0)
+    {
+        return STATUS_INVALID_IMAGE_FORMAT;
+    }
+
+    ReserveBase = SpanStart & ~(ULONG_PTR)0xFFFF;
+    ReserveSize = SpanEnd - ReserveBase;
+    if (Ehdr->e_type == 3)
+    {
+        Status = STATUS_CONFLICTING_ADDRESSES;
+        if (Preferred != 0 && ReserveSize < Limit - Preferred)
+        {
+            Reserve = (PVOID)Preferred;
+            Status = ZwAllocateVirtualMemory(ProcessHandle, &Reserve, 0, &ReserveSize, MEM_RESERVE, PAGE_READWRITE);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            Reserve = NULL;
+            ReserveSize = SpanEnd - ReserveBase;
+            Status = ZwAllocateVirtualMemory(ProcessHandle, &Reserve, 0, &ReserveSize, MEM_RESERVE | MEM_TOP_DOWN,
+                                             PAGE_READWRITE);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+        Bias = (ULONG_PTR)Reserve - ReserveBase;
+    }
+    else
+    {
+        Reserve = (PVOID)ReserveBase;
+        Status = ZwAllocateVirtualMemory(ProcessHandle, &Reserve, 0, &ReserveSize, MEM_RESERVE, PAGE_READWRITE);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("TMABI LINUX: Failed to reserve image span 0x%p-0x%p: 0x%lx\n",
+                    (PVOID)SpanStart, (PVOID)SpanEnd, Status);
+            return Status;
+        }
+    }
+
+    for (i = 0; i < Ehdr->e_phnum; i++)
+    {
+        ELF64_PHDR Moved;
+
+        if (Phdr[i].p_type == 6 && Map->Phdr == 0)
+        {
+            Map->Phdr = Bias + (ULONG_PTR)Phdr[i].p_vaddr;
+        }
+        if (Phdr[i].p_type != 1)
+        {
+            continue;
+        }
+        Moved = Phdr[i];
+        Moved.p_vaddr += Bias;
+        Status = TmLinuxLoadSegment(ProcessHandle, Process, File, &Moved);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+        if (Map->Phdr == 0 && Ehdr->e_phoff >= Phdr[i].p_offset &&
+            Ehdr->e_phoff < Phdr[i].p_offset + Phdr[i].p_filesz)
+        {
+            Map->Phdr = Bias + (ULONG_PTR)(Phdr[i].p_vaddr + (Ehdr->e_phoff - Phdr[i].p_offset));
+        }
+    }
+    Map->Bias = Bias;
+    Map->Low = Bias + SpanStart;
+    Map->High = Bias + SpanEnd;
+    Map->Entry = Bias + (ULONG_PTR)Ehdr->e_entry;
+    Map->Phnum = Ehdr->e_phnum;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+TmLinuxLoadInterpreter(
+    _In_ HANDLE ProcessHandle,
+    _In_ PEPROCESS Process,
+    _In_ PCSTR Path,
+    _Out_ PTM_ELF_MAP Map)
+{
+    PTMFS_DENTRY Dentry;
+    PVOID Image = NULL;
+    ULONG Size = 0;
+    LONG_PTR Result;
+    NTSTATUS Status;
+
+    RtlZeroMemory(Map, sizeof(*Map));
+    Status = TmLinuxLookupAt(-100, Path, 0, &Dentry);
+    if (!NT_SUCCESS(Status))
+    {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    Result = TmLinuxReadImage(Dentry, &Image, &Size);
+    TmfsDereferenceDentry(Dentry);
+    if (Result != 0)
+    {
+        return (Result == -13) ? STATUS_ACCESS_DENIED :
+               (Result == -12) ? STATUS_INSUFFICIENT_RESOURCES : STATUS_INVALID_IMAGE_FORMAT;
+    }
+    if (Size < sizeof(ELF64_EHDR) || ((ELF64_EHDR *)Image)->e_type != 3)
+    {
+        Status = STATUS_INVALID_IMAGE_FORMAT;
+    }
+    else
+    {
+        Status = TmLinuxMapElf(ProcessHandle, Process, Image, Size, 0, Map);
+        if (NT_SUCCESS(Status) && Map->Interp != NULL)
+        {
+            Status = STATUS_INVALID_IMAGE_FORMAT;
+        }
+    }
+    Map->Interp = NULL;
+    TmLinuxFreeImage(Image);
+    return Status;
+}
+
+LONG_PTR
+TmLinuxCheckInterpreter(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size)
+{
+    ELF64_EHDR *Ehdr = Image;
+    ELF64_PHDR *Phdr;
+    PTMFS_DENTRY Dentry;
+    ULONG i;
+
+    if (Size < sizeof(ELF64_EHDR) || Ehdr->e_phentsize != sizeof(ELF64_PHDR) || Ehdr->e_phoff > Size ||
+        (SIZE_T)Ehdr->e_phnum * sizeof(ELF64_PHDR) > Size - Ehdr->e_phoff)
+    {
+        return 0;
+    }
+    Phdr = (ELF64_PHDR *)((PUCHAR)Image + Ehdr->e_phoff);
+    for (i = 0; i < Ehdr->e_phnum; i++)
+    {
+        PCSTR Path;
+
+        if (Phdr[i].p_type != 3)
+        {
+            continue;
+        }
+        if (Phdr[i].p_offset > Size || Phdr[i].p_filesz > Size - Phdr[i].p_offset || Phdr[i].p_filesz < 2 ||
+            ((PUCHAR)Image)[Phdr[i].p_offset + Phdr[i].p_filesz - 1] != 0)
+        {
+            return -8;
+        }
+        Path = (PCSTR)Image + Phdr[i].p_offset;
+        if (!NT_SUCCESS(TmLinuxLookupAt(-100, Path, 0, &Dentry)))
+        {
+            return -2;
+        }
+        {
+            BOOLEAN Regular = (Dentry->Inode != NULL && Dentry->Inode->FileType == TMFS_FILE_REGULAR);
+
+            TmfsDereferenceDentry(Dentry);
+            return Regular ? 0 : -13;
+        }
+    }
+    return 0;
+}
+
 NTSTATUS
 NTAPI
 TmAbiLinuxLoadImage(
@@ -298,168 +565,170 @@ TmAbiLinuxLoadImage(
         return STATUS_INVALID_IMAGE_FORMAT;
     }
     
-    /* Get program headers */
-    ELF64_PHDR *phdr = (ELF64_PHDR *)((PUCHAR)Context->ImageBase + ehdr->e_phoff);
-    
-    /* Get process handle for memory operations */
+    if (Context->ImageSize < sizeof(ELF64_EHDR) ||
+        ehdr->e_phentsize != sizeof(ELF64_PHDR) ||
+        ehdr->e_phnum > 128 ||
+        ehdr->e_phoff > Context->ImageSize ||
+        (SIZE_T)ehdr->e_phnum * sizeof(ELF64_PHDR) > Context->ImageSize - ehdr->e_phoff)
+    {
+        DPRINT1("TMABI LINUX: ELF program header table out of bounds\n");
+        return STATUS_INVALID_IMAGE_FORMAT;
+    }
+
     HANDLE ProcessHandle;
-    NTSTATUS Status = ObOpenObjectByPointer(
-        Context->Process,
-        OBJ_KERNEL_HANDLE,
-        NULL,
-        PROCESS_ALL_ACCESS,
-        *PsProcessType,
-        KernelMode,
-        &ProcessHandle
-    );
-    
+    TM_ELF_MAP Main, Interp;
+    NTSTATUS Status = ObOpenObjectByPointer(Context->Process, OBJ_KERNEL_HANDLE, NULL, PROCESS_ALL_ACCESS,
+                                            PsProcessType, KernelMode, &ProcessHandle);
+
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("TMABI LINUX: Failed to open process handle: 0x%lx\n", Status);
         return Status;
     }
-    
-    /* Find and load all PT_LOAD segments, and check for PT_INTERP */
-    ULONG i;
-    PVOID LowestAddr = (PVOID)-1;
-    PVOID HighestAddr = 0;
-    ULONG_PTR PhdrVaddr = 0;  /* Virtual address of program headers in process */
-    PCHAR InterpreterPath = NULL;
-    ULONG InterpreterPathLen = 0;
-    
-    /* First pass: find PT_INTERP if present */
-    for (i = 0; i < ehdr->e_phnum; i++)
+    RtlZeroMemory(&Interp, sizeof(Interp));
+    Status = TmLinuxMapElf(ProcessHandle, Context->Process, Context->ImageBase, Context->ImageSize,
+                           TM_ELF_PIE_BASE, &Main);
+    if (!NT_SUCCESS(Status))
     {
-        if (phdr[i].p_type == 3)  /* PT_INTERP */
+        DPRINT1("TMABI LINUX: cannot map the program: 0x%lx\n", Status);
+        ZwClose(ProcessHandle);
+        return Status;
+    }
+    if (Main.Interp != NULL)
+    {
+        Status = TmLinuxLoadInterpreter(ProcessHandle, Context->Process, Main.Interp, &Interp);
+        if (!NT_SUCCESS(Status))
         {
-            /* Extract interpreter path */
-            InterpreterPath = (PCHAR)Context->ImageBase + phdr[i].p_offset;
-            InterpreterPathLen = phdr[i].p_filesz;
-            DPRINT1("TMABI LINUX: Found PT_INTERP: %.*s\n", InterpreterPathLen, InterpreterPath);
-            break;
+            DPRINT1("TMABI LINUX: cannot load the interpreter '%s': 0x%lx\n", Main.Interp, Status);
+            ZwClose(ProcessHandle);
+            return Status;
         }
     }
-    
-    /* Load all PT_LOAD segments */
-    for (i = 0; i < ehdr->e_phnum; i++)
-    {
-        if (phdr[i].p_type == 1)  /* PT_LOAD */
-        {
-            Status = TmLinuxLoadSegment(ProcessHandle, Context->Process, Context->ImageBase, &phdr[i]);
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("TMABI LINUX: Failed to load segment %u: 0x%lx\n", i, Status);
-                ZwClose(ProcessHandle);
-                return Status;
-            }
-            
-            /* Track address range */
-            if (phdr[i].p_vaddr < (ULONG_PTR)LowestAddr)
-                LowestAddr = (PVOID)phdr[i].p_vaddr;
-            
-            ULONG_PTR EndAddr = phdr[i].p_vaddr + phdr[i].p_memsz;
-            if (EndAddr > (ULONG_PTR)HighestAddr)
-                HighestAddr = (PVOID)EndAddr;
-            
-            /* Check if this segment contains the program headers */
-            if (ehdr->e_phoff >= phdr[i].p_offset && 
-                ehdr->e_phoff < phdr[i].p_offset + phdr[i].p_filesz)
-            {
-                /* Program headers are in this segment */
-                PhdrVaddr = phdr[i].p_vaddr + (ehdr->e_phoff - phdr[i].p_offset);
-            }
-        }
-    }
-    
-    /* If program headers weren't found in any PT_LOAD segment, use lowest address + offset */
-    if (PhdrVaddr == 0)
-    {
-        PhdrVaddr = (ULONG_PTR)LowestAddr + ehdr->e_phoff;
-    }
-    
-    /* Store program header info for auxiliary vector */
-    PTM_LINUX_PROCESS_DATA LinuxData = ExAllocatePoolWithTag(
-        NonPagedPool,
-        sizeof(TM_LINUX_PROCESS_DATA),
-        'nLmT'
-    );
-    
+
+    PVOID LowestAddr = (PVOID)Main.Low;
+    PVOID HighestAddr = (PVOID)Main.High;
+
+    PTM_LINUX_PROCESS_DATA LinuxData = ExAllocatePoolWithTag(NonPagedPool, sizeof(TM_LINUX_PROCESS_DATA), 'nLmT');
+
     if (LinuxData == NULL)
     {
         ZwClose(ProcessHandle);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    
-    LinuxData->StackBase = NULL;
-    LinuxData->StackSize = 0;
+
+    RtlZeroMemory(LinuxData, sizeof(TM_LINUX_PROCESS_DATA));
+    LinuxData->Umask = 022;
     LinuxData->ImageBase = LowestAddr;
-    LinuxData->ImageSize = (SIZE_T)((PUCHAR)HighestAddr - (PUCHAR)LowestAddr);
-    LinuxData->EntryPoint = (PVOID)ehdr->e_entry;  /* Original program entry point */
-    LinuxData->PhdrAddr = (PVOID)PhdrVaddr;
-    LinuxData->PhdrNum = ehdr->e_phnum;
+    LinuxData->ImageSize = Main.High - Main.Low;
+    LinuxData->EntryPoint = (PVOID)Main.Entry;
+    LinuxData->PhdrAddr = (PVOID)Main.Phdr;
+    LinuxData->PhdrNum = Main.Phnum;
     LinuxData->ProgramBreak = HighestAddr;
-    LinuxData->InterpreterBase = NULL;
-    LinuxData->InterpreterEntry = NULL;
-    LinuxData->NeedsInterpreter = FALSE;
-    
-    /* Load dynamic linker if needed */
-    if (InterpreterPath != NULL)
+    if (Main.Interp != NULL)
     {
-        DPRINT1("TMABI LINUX: Loading dynamic linker: %.*s\n", InterpreterPathLen, InterpreterPath);
-        
-        /* Convert interpreter path to UNICODE_STRING */
-        ANSI_STRING AnsiInterpreterPath;
-        UNICODE_STRING UnicodeInterpreterPath;
-        
-        RtlInitAnsiString(&AnsiInterpreterPath, InterpreterPath);
-        Status = RtlAnsiStringToUnicodeString(&UnicodeInterpreterPath, &AnsiInterpreterPath, TRUE);
-        
-        if (NT_SUCCESS(Status))
+        SIZE_T PathLength = strlen(Main.Interp);
+
+        LinuxData->InterpreterBase = (PVOID)Interp.Bias;
+        LinuxData->InterpreterEntry = (PVOID)Interp.Entry;
+        LinuxData->InterpreterLow = (PVOID)Interp.Low;
+        LinuxData->InterpreterSize = Interp.High - Interp.Low;
+        LinuxData->NeedsInterpreter = TRUE;
+        if (PathLength >= sizeof(LinuxData->InterpreterPath))
         {
-            PVOID InterpreterBase = NULL;
-            PVOID InterpreterEntry = NULL;
-            
-            Status = TmDynLinkLoadInterpreter(
-                Context->Process,
-                &UnicodeInterpreterPath,
-                &InterpreterBase,
-                &InterpreterEntry
-            );
-            
-            RtlFreeUnicodeString(&UnicodeInterpreterPath);
-            
-            if (NT_SUCCESS(Status))
-            {
-                LinuxData->InterpreterBase = InterpreterBase;
-                LinuxData->InterpreterEntry = InterpreterEntry;
-                LinuxData->NeedsInterpreter = TRUE;
-                
-                /* Entry point is now the dynamic linker */
-                Context->EntryPoint = InterpreterEntry;
-                
-                DPRINT1("TMABI LINUX: Dynamic linker loaded at 0x%p, entry 0x%p\n",
-                        InterpreterBase, InterpreterEntry);
-            }
-            else
-            {
-                DPRINT1("TMABI LINUX: Failed to load dynamic linker: 0x%lx\n", Status);
-                /* Fall back to original entry point */
-                Context->EntryPoint = (PVOID)ehdr->e_entry;
-            }
+            PathLength = sizeof(LinuxData->InterpreterPath) - 1;
         }
-        else
-        {
-            DPRINT1("TMABI LINUX: Failed to convert interpreter path: 0x%lx\n", Status);
-            Context->EntryPoint = (PVOID)ehdr->e_entry;
-        }
+        RtlCopyMemory(LinuxData->InterpreterPath, Main.Interp, PathLength);
+        Context->EntryPoint = (PVOID)Interp.Entry;
     }
     else
     {
-        /* Static binary - use original entry point */
-        Context->EntryPoint = (PVOID)ehdr->e_entry;
+        Context->EntryPoint = (PVOID)Main.Entry;
     }
     
+    {
+        PTM_LINUX_PROCESS_DATA OldData = (PTM_LINUX_PROCESS_DATA)Context->Process->AbiProcessData;
+
+        if (OldData != NULL)
+        {
+            ULONG Sig;
+
+            LinuxData->FdTable = OldData->FdTable;
+            OldData->FdTable = NULL;
+            LinuxData->ChildSubreaper = OldData->ChildSubreaper;
+            LinuxData->NoNewPrivs = OldData->NoNewPrivs;
+            LinuxData->ParentDeathSignal = OldData->ParentDeathSignal;
+            LinuxData->TimerSlack = OldData->TimerSlack;
+            LinuxData->RealTimer = OldData->RealTimer;
+            OldData->RealTimer = NULL;
+            LinuxData->VirtTimer = OldData->VirtTimer;
+            OldData->VirtTimer = NULL;
+            LinuxData->ProfTimer = OldData->ProfTimer;
+            OldData->ProfTimer = NULL;
+            TmLinuxPosixTimersRelease(OldData);
+            TmfsFdTableCloseOnExec(LinuxData->FdTable);
+            LinuxData->CurrentWorkingDirectory = OldData->CurrentWorkingDirectory;
+            LinuxData->ParentProcessId = OldData->ParentProcessId;
+            LinuxData->ProcessGroupId = OldData->ProcessGroupId;
+            LinuxData->SessionId = OldData->SessionId;
+            LinuxData->IsSessionLeader = OldData->IsSessionLeader;
+            LinuxData->ChildProcesses = OldData->ChildProcesses;
+            /* The signal mask is the thread's and stays as it is */
+            LinuxData->PendingSignals = OldData->PendingSignals;
+            for (Sig = 1; Sig <= 64; Sig++)
+            {
+                if (OldData->SignalHandlers[Sig] == (PVOID)1)
+                {
+                    LinuxData->SignalHandlers[Sig] = (PVOID)1;
+                }
+            }
+            LinuxData->Umask = OldData->Umask;
+            LinuxData->Nice = OldData->Nice;
+            LinuxData->Personality = OldData->Personality;
+            LinuxData->GroupCount = OldData->GroupCount;
+            LinuxData->ChildUserTime = OldData->ChildUserTime;
+            LinuxData->ChildSystemTime = OldData->ChildSystemTime;
+            LinuxData->ChildMaxRssKb = OldData->ChildMaxRssKb;
+            LinuxData->ChildMinorFaults = OldData->ChildMinorFaults;
+            Context->Process->AbiProcessData = OldData;
+            /* Other processes may be looking at the old data (signals) */
+            TmLinuxSignalSetProcessData(Context->Process, LinuxData);
+            /* The old address space is gone, and its mapping table with it */
+            TmLinuxMmRelease(OldData->Mm);
+            ExFreePoolWithTag(OldData, 'nLmT');
+        }
+        else
+        {
+            Status = TmfsFdTableCreate(&LinuxData->FdTable);
+            if (NT_SUCCESS(Status))
+            {
+                /* Started by a terminal front end: that terminal. Otherwise
+                 * the console. */
+                Status = TmLinuxTtyStandardFds(LinuxData->FdTable, Context->Process, LinuxData);
+                if (Status == STATUS_NOT_FOUND)
+                {
+                    Status = TmAbiLinuxInitStandardFds(LinuxData->FdTable);
+                }
+            }
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("TMABI LINUX: stdio setup failed: 0x%lx\n", Status);
+                TmfsFdTableDestroy(LinuxData->FdTable);
+                ExFreePoolWithTag(LinuxData, 'nLmT');
+                ZwClose(ProcessHandle);
+                return Status;
+            }
+        }
+    }
+
     Context->Process->AbiProcessData = LinuxData;
+    Context->Process->AbiFsBase = 0;
+    Context->Process->AbiFsBaseValid = TRUE;
+    if (Context->Process == PsGetCurrentProcess())
+    {
+        /* execve: the calling thread goes on with the new program */
+        PsGetCurrentThread()->AbiFsBase = 0;
+        PsGetCurrentThread()->AbiFsBaseValid = TRUE;
+    }
     
     Context->ImageBase = LowestAddr;
     Context->ImageSize = LinuxData->ImageSize;
@@ -487,11 +756,10 @@ TmAbiLinuxLoadImage(
  *   - argc
  *   <- RSP points here
  */
-static
 NTSTATUS
-NTAPI
-TmAbiLinuxExec(
-    _Inout_ PTM_ABI_EXEC_CONTEXT Context)
+TmLinuxSetupStack(
+    _Inout_ PTM_ABI_EXEC_CONTEXT Context,
+    _In_opt_ const TM_LINUX_EXEC_ARGS *Args)
 {
     if (Context == NULL || Context->Process == NULL) return STATUS_INVALID_PARAMETER;
     
@@ -504,6 +772,24 @@ TmAbiLinuxExec(
         DPRINT1("TMABI LINUX: No process data\n");
         return STATUS_INVALID_PARAMETER;
     }
+
+    /* Remember where the program came from (/proc/self/exe) */
+    if (Context->ImagePath != NULL && Context->ImagePath->Buffer != NULL)
+    {
+        ULONG Index;
+        ULONG Chars = Context->ImagePath->Length / sizeof(WCHAR);
+
+        if (Chars > sizeof(LinuxData->ExePath) - 1)
+        {
+            Chars = sizeof(LinuxData->ExePath) - 1;
+        }
+        for (Index = 0; Index < Chars; Index++)
+        {
+            WCHAR Char = Context->ImagePath->Buffer[Index];
+            LinuxData->ExePath[Index] = (Char < 0x80) ? (CHAR)Char : '?';
+        }
+        LinuxData->ExePath[Chars] = '\0';
+    }
     
     /* Get process handle */
     HANDLE ProcessHandle;
@@ -512,7 +798,7 @@ TmAbiLinuxExec(
         OBJ_KERNEL_HANDLE,
         NULL,
         PROCESS_ALL_ACCESS,
-        *PsProcessType,
+        PsProcessType,
         KernelMode,
         &ProcessHandle
     );
@@ -555,7 +841,7 @@ TmAbiLinuxExec(
      * - /home is synthesized from /Users/<name>/
      * - /etc is synthesized from /Settings/
      */
-    const char EnvStrings[] = 
+    static const char DefaultEnv[] = 
         "HOME=/home/root\0"
         "PATH=/bin:/usr/bin:/sbin:/usr/sbin\0"
         "USER=root\0"
@@ -565,18 +851,27 @@ TmAbiLinuxExec(
         "PWD=/\0"
         "LANG=C\0"
         "SHLVL=1\0";
+    /* execve() brings its own environment; a process started from the NT
+     * side gets the default one. Both are NUL-separated strings. */
+    PCSTR EnvStrings = (Args != NULL) ? Args->EnvBlock : DefaultEnv;
+    ULONG EnvSize = (Args != NULL) ? Args->EnvBlockLen : sizeof(DefaultEnv);
+    ULONG EnvScan = (Args != NULL) ? Args->EnvBlockLen : sizeof(DefaultEnv) - 1;
     
-    StackTop -= sizeof(EnvStrings);
+    StackTop -= EnvSize;
     ULONG_PTR EnvBase = StackTop;
     
-    Status = MmCopyVirtualMemory(
-        PsGetCurrentProcess(),
-        (PVOID)EnvStrings,
-        Context->Process,
-        (PVOID)EnvBase,
-        sizeof(EnvStrings),
-        KernelMode
-    );
+    Status = STATUS_SUCCESS;
+    if (EnvSize != 0)
+    {
+        Status = TmLinuxCopyVm(
+            PsGetCurrentProcess(),
+            (PVOID)EnvStrings,
+            Context->Process,
+            (PVOID)EnvBase,
+            EnvSize,
+            KernelMode
+        );
+    }
     
     if (!NT_SUCCESS(Status))
     {
@@ -586,12 +881,12 @@ TmAbiLinuxExec(
     
     /* Store environment variables in process data for later access */
     LinuxData->EnvVars = (PVOID)EnvBase;
-    LinuxData->EnvVarsSize = sizeof(EnvStrings);
+    LinuxData->EnvVarsSize = EnvSize;
     
     /* Calculate number of environment variables */
     ULONG EnvCount = 0;
     ULONG Offset = 0;
-    while (Offset < sizeof(EnvStrings))
+    while (Offset < EnvScan)
     {
         if (EnvStrings[Offset] == '\0')
         {
@@ -600,20 +895,54 @@ TmAbiLinuxExec(
         Offset++;
     }
     
-    /* Write argument string (program name) */
-    const char ArgStr[] = "linux-app\0";
-    StackTop -= sizeof(ArgStr);
+    PCHAR ArgBlock;
+    ULONG ArgBlockLen;
+    ULONG Argc;
+    ULONG ArgOffsets[TM_LINUX_MAX_ARGS];
+
+    if (Args != NULL)
+    {
+        /* execve(): argv was copied from the caller already */
+        ArgBlock = Args->ArgBlock;
+        ArgBlockLen = Args->ArgBlockLen;
+        Argc = Args->Argc;
+        RtlCopyMemory(ArgOffsets, Args->ArgOffsets, Argc * sizeof(ULONG));
+    }
+    else
+    {
+        Status = TmLinuxBuildArgBlock(Context->CommandLine, &ArgBlock, &ArgBlockLen, &Argc, ArgOffsets);
+        if (!NT_SUCCESS(Status))
+        {
+            ZwClose(ProcessHandle);
+            return Status;
+        }
+    }
+    StackTop -= ArgBlockLen;
     ULONG_PTR ArgBase = StackTop;
-    
-    Status = MmCopyVirtualMemory(
+    Status = TmLinuxCopyVm(
         PsGetCurrentProcess(),
-        (PVOID)ArgStr,
+        ArgBlock,
         Context->Process,
         (PVOID)ArgBase,
-        sizeof(ArgStr),
+        ArgBlockLen,
         KernelMode
     );
-    
+    /* /proc/<pid>: the argument strings are cmdline (without the padding
+     * after the last one) */
+    {
+        ULONG CmdlineLength = ArgBlockLen;
+
+        while (CmdlineLength > 1 && ArgBlock[CmdlineLength - 1] == '\0' &&
+               ArgBlock[CmdlineLength - 2] == '\0')
+        {
+            CmdlineLength--;
+        }
+        TmLinuxProcSetProcess(Context->Process, ArgBlock, CmdlineLength);
+    }
+    if (Args == NULL)
+    {
+        ExFreePoolWithTag(ArgBlock, 'aLmT');
+    }
     if (!NT_SUCCESS(Status))
     {
         ZwClose(ProcessHandle);
@@ -657,7 +986,7 @@ TmAbiLinuxExec(
     const char PlatformStr[] = "x86_64";
     StackTop -= sizeof(PlatformStr);
     ULONG_PTR PlatformBase = StackTop;
-    Status = MmCopyVirtualMemory(
+    Status = TmLinuxCopyVm(
         PsGetCurrentProcess(),
         (PVOID)PlatformStr,
         Context->Process,
@@ -674,39 +1003,43 @@ TmAbiLinuxExec(
         Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_PLATFORM, 0 };
     }
     
-    /* CPU hardware capabilities - common x86-64 features */
-    /* Bit flags: SSE, SSE2, FXSR, MMX, etc. */
-    ULONG HwCap = 0;
-    HwCap |= (1 << 0);   /* FPU */
-    HwCap |= (1 << 1);   /* VME */
-    HwCap |= (1 << 2);   /* DE */
-    HwCap |= (1 << 3);   /* PSE */
-    HwCap |= (1 << 4);   /* TSC */
-    HwCap |= (1 << 5);   /* MSR */
-    HwCap |= (1 << 6);   /* PAE */
-    HwCap |= (1 << 8);   /* CX8 */
-    HwCap |= (1 << 11);  /* SEP */
-    HwCap |= (1 << 15);  /* CMOV */
-    HwCap |= (1 << 23);  /* MMX */
-    HwCap |= (1 << 24);  /* FXSR */
-    HwCap |= (1 << 25);  /* SSE */
-    HwCap |= (1 << 26);  /* SSE2 */
-    Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_HWCAP, HwCap };
+    {
+        INT CpuInfo[4];
+
+        __cpuid(CpuInfo, 1);
+        Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_HWCAP, (ULONG)CpuInfo[3] };
+    }
+    Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_HWCAP2, 0 };
+    Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_FLAGS, 0 };
+    Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_SECURE, 0 };
+    {
+        SIZE_T ExecFnLength = strlen(LinuxData->ExePath) + 1;
+        ULONG_PTR ExecFnBase;
+
+        StackTop -= ExecFnLength;
+        ExecFnBase = StackTop;
+        if (NT_SUCCESS(TmLinuxCopyVm(PsGetCurrentProcess(), LinuxData->ExePath, Context->Process,
+                                     (PVOID)ExecFnBase, ExecFnLength, KernelMode)))
+        {
+            Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_EXECFN, ExecFnBase };
+        }
+    }
+
     Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_CLKTCK, 100 };  /* Clock ticks per second */
+#ifdef ENABLE_TM_LINUX_VDSO
+    if (NT_SUCCESS(TmLinuxMapVdso(ProcessHandle, Context->Process, &LinuxData->VdsoBase, &LinuxData->VdsoSize)))
+    {
+        Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_SYSINFO_EHDR, (ULONG_PTR)LinuxData->VdsoBase };
+    }
+#endif
     
-    /* Random data for stack canaries (16 bytes) */
-    ULONG RandomData[4];
-    /* Use KeQueryInterruptTime as entropy source */
-    ULONG64 InterruptTime = KeQueryInterruptTime();
-    RandomData[0] = (ULONG)(InterruptTime & 0xFFFFFFFF);
-    RandomData[1] = (ULONG)((InterruptTime >> 32) ^ 0xDEADBEEF);
-    RandomData[2] = (ULONG)(KeQueryPerformanceCounter(NULL).QuadPart & 0xFFFFFFFF);
-    RandomData[3] = (ULONG)((ULONG_PTR)Process ^ 0xCAFEBABE);
-    
+    UCHAR RandomData[16];
+
+    TmRandomBytes(RandomData, sizeof(RandomData));
     StackTop -= sizeof(RandomData);
     StackTop &= ~(16 - 1);  /* Align to 16 bytes */
     ULONG_PTR RandomBase = StackTop;
-    Status = MmCopyVirtualMemory(
+    Status = TmLinuxCopyVm(
         PsGetCurrentProcess(),
         RandomData,
         Context->Process,
@@ -714,6 +1047,7 @@ TmAbiLinuxExec(
         sizeof(RandomData),
         KernelMode
     );
+    RtlSecureZeroMemory(RandomData, sizeof(RandomData));
     if (NT_SUCCESS(Status))
     {
         Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_RANDOM, RandomBase };
@@ -734,12 +1068,15 @@ TmAbiLinuxExec(
         return STATUS_BUFFER_OVERFLOW;
     }
     
-    SIZE_T AuxvSize = AuxvCount * sizeof(AUXV_ENTRY);
-    
+    StackTop &= ~(16 - 1);
+    if (((EnvCount + 1) + (Argc + 1) + 1) & 1)
+    {
+        StackTop -= sizeof(ULONG_PTR);
+    }
     StackTop -= sizeof(Auxv);
     ULONG_PTR AuxvBase = StackTop;
     
-    Status = MmCopyVirtualMemory(
+    Status = TmLinuxCopyVm(
         PsGetCurrentProcess(),
         Auxv,
         Context->Process,
@@ -773,7 +1110,7 @@ TmAbiLinuxExec(
     {
         EnvpArray[i] = EnvBase + CurrentOffset;
         /* Skip to next string (find null terminator) */
-        while (CurrentOffset < sizeof(EnvStrings) && EnvStrings[CurrentOffset] != '\0')
+        while (CurrentOffset < EnvSize && EnvStrings[CurrentOffset] != '\0')
         {
             CurrentOffset++;
         }
@@ -782,7 +1119,7 @@ TmAbiLinuxExec(
     EnvpArray[EnvCount] = 0;  /* NULL terminator */
     
     /* Copy envp array to process memory */
-    Status = MmCopyVirtualMemory(
+    Status = TmLinuxCopyVm(
         PsGetCurrentProcess(),
         EnvpArray,
         Context->Process,
@@ -799,175 +1136,109 @@ TmAbiLinuxExec(
         return Status;
     }
     
-    /* Write argv array (NULL terminated) */
-    StackTop -= 2 * sizeof(ULONG_PTR);  /* argv[0] + NULL terminator */
-    ULONG_PTR ArgvNull = 0;
-    ULONG_PTR Argv0 = ArgBase;
-    
-    Status = MmCopyVirtualMemory(
-        PsGetCurrentProcess(),
-        &Argv0,
-        Context->Process,
-        (PVOID)StackTop,
-        sizeof(ULONG_PTR),
-        KernelMode
-    );
-    
-    if (!NT_SUCCESS(Status))
     {
-        ZwClose(ProcessHandle);
-        return Status;
-    }
-    
-    StackTop += sizeof(ULONG_PTR);
-    Status = MmCopyVirtualMemory(
-        PsGetCurrentProcess(),
-        &ArgvNull,
-        Context->Process,
-        (PVOID)StackTop,
-        sizeof(ULONG_PTR),
-        KernelMode
-    );
-    
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(ProcessHandle);
-        return Status;
-    }
-    
-    StackTop -= sizeof(ULONG_PTR);
-    
-    /* Write argc = 1 */
-    StackTop -= sizeof(ULONG_PTR);
-    ULONG_PTR Argc = 1;
-    
-    Status = MmCopyVirtualMemory(
-        PsGetCurrentProcess(),
-        &Argc,
-        Context->Process,
-        (PVOID)StackTop,
-        sizeof(ULONG_PTR),
-        KernelMode
-    );
-    
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(ProcessHandle);
-        return Status;
+        ULONG_PTR *ArgvArray;
+        ULONG i;
+        SIZE_T ArgvSize = (Argc + 2) * sizeof(ULONG_PTR);
+
+        ArgvArray = ExAllocatePoolWithTag(PagedPool, ArgvSize, 'aLmT');
+        if (ArgvArray == NULL)
+        {
+            ZwClose(ProcessHandle);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        ArgvArray[0] = Argc;
+        for (i = 0; i < Argc; i++)
+        {
+            ArgvArray[i + 1] = ArgBase + ArgOffsets[i];
+        }
+        ArgvArray[Argc + 1] = 0;
+
+        StackTop -= ArgvSize;
+        Status = TmLinuxCopyVm(
+            PsGetCurrentProcess(),
+            ArgvArray,
+            Context->Process,
+            (PVOID)StackTop,
+            ArgvSize,
+            KernelMode
+        );
+        ExFreePoolWithTag(ArgvArray, 'aLmT');
+        if (!NT_SUCCESS(Status))
+        {
+            ZwClose(ProcessHandle);
+            return Status;
+        }
     }
     
     /* Store the initial stack pointer */
     LinuxData->StackTop = (PVOID)StackTop;
     
     DPRINT1("TMABI LINUX: Initial stack at 0x%p, stack pointer 0x%p\n", StackBase, StackTop);
-    DPRINT1("TMABI LINUX: argc=1, argv[0]=0x%p, envp[0]=0x%p, auxv=0x%p\n", 
-            ArgBase, EnvBase, AuxvBase);
+    DPRINT1("TMABI LINUX: argc=%lu, argv[0]=0x%p, envp[0]=0x%p, auxv=0x%p\n",
+            Argc, ArgBase, EnvBase, AuxvBase);
     
     ZwClose(ProcessHandle);
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+NTAPI
+TmAbiLinuxInitStandardFds(
+    _In_ PVOID FdTable)
+{
+    static const ULONG OpenFlags[3] = { 0, 1, 1 };
+    PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
+    PTMFS_DENTRY TtyDentry;
+    PTMFS_FILE TtyFile;
+    UNICODE_STRING TtyPath;
+    NTSTATUS Status;
+    ULONG Fd;
+
+    if (Superblock == NULL || Superblock->Root == NULL)
+    {
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    RtlInitUnicodeString(&TtyPath, L"/Devices/Hardware/tty");
+    Status = TmfsLookupPath(Superblock->Root, &TtyPath, &TtyDentry);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("TMABI LINUX: /Devices/Hardware/tty not found: 0x%lx\n", Status);
+        return Status;
+    }
+
+    for (Fd = 0; Fd < 3; Fd++)
+    {
+        Status = TmfsOpenFile(TtyDentry, OpenFlags[Fd], &TtyFile);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        Status = TmfsFdTableInstall(FdTable, TtyFile, Fd);
+        if (!NT_SUCCESS(Status))
+        {
+            TmfsCloseFile(TtyFile);
+            break;
+        }
+    }
+
+    TmfsDereferenceDentry(TtyDentry);
+    return Status;
+}
+
 /*
- * Initialize standard file descriptors (stdin, stdout, stderr)
- * connected to the tty device.
+ * Exec hook of the personality: stack for a process started from the NT side
+ * (command line string, default environment).
  */
 static
 NTSTATUS
 NTAPI
-TmAbiLinuxInitStandardFds(VOID)
+TmAbiLinuxExec(
+    _Inout_ PTM_ABI_EXEC_CONTEXT Context)
 {
-    PTMFS_DENTRY TtyDentry;
-    PTMFS_FILE TtyFile;
-    NTSTATUS Status;
-    ULONG Fd;
-    
-    DPRINT1("TMABI LINUX: Initializing standard file descriptors\n");
-    
-    /* Initialize the file descriptor table */
-    Status = TmfsInitializeFdTable();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("TMABI LINUX: Failed to initialize fd table: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    /* Look up /Devices/Hardware/tty */
-    UNICODE_STRING TtyPath;
-    RtlInitUnicodeString(&TtyPath, L"/Devices/Hardware/tty");
-    
-    PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-    if (Superblock == NULL || Superblock->Root == NULL)
-    {
-        DPRINT1("TMABI LINUX: TMFS not initialized\n");
-        return STATUS_UNSUCCESSFUL;
-    }
-    
-    Status = TmfsLookupPath(Superblock->Root, &TtyPath, &TtyDentry);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("TMABI LINUX: Failed to lookup /Devices/Hardware/tty: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    /* Open tty for stdin (read-only) */
-    Status = TmfsOpenFile(TtyDentry, 0 /* O_RDONLY */, &TtyFile);
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to open tty for stdin: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    Status = TmfsAllocateFdAt(TtyFile, 0, 0, &Fd);
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsCloseFile(TtyFile);
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to allocate stdin fd: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    /* Open tty for stdout (write-only) */
-    Status = TmfsOpenFile(TtyDentry, 1 /* O_WRONLY */, &TtyFile);
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to open tty for stdout: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    Status = TmfsAllocateFdAt(TtyFile, 1, 1, &Fd);
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsCloseFile(TtyFile);
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to allocate stdout fd: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    /* Open tty for stderr (write-only) */
-    Status = TmfsOpenFile(TtyDentry, 1 /* O_WRONLY */, &TtyFile);
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to open tty for stderr: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    Status = TmfsAllocateFdAt(TtyFile, 2, 2, &Fd);
-    
-    if (!NT_SUCCESS(Status))
-    {
-        TmfsCloseFile(TtyFile);
-        TmfsDereferenceDentry(TtyDentry);
-        DPRINT1("TMABI LINUX: Failed to allocate stderr fd: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    TmfsDereferenceDentry(TtyDentry);
-    
-    DPRINT1("TMABI LINUX: Standard file descriptors initialized successfully\n");
-    return STATUS_SUCCESS;
+    return TmLinuxSetupStack(Context, NULL);
 }
 
 /*
@@ -981,29 +1252,11 @@ TmAbiLinuxProcessCreate(
     _Inout_ PEPROCESS Process,
     _In_ PTM_ABI_CREATE_CONTEXT Context)
 {
-    NTSTATUS Status;
-    
+    UNREFERENCED_PARAMETER(Context);
+
     if (Process == NULL) return STATUS_INVALID_PARAMETER;
-    
+
     DPRINT1("TMABI LINUX: Process create for PID %lu\n", Process->UniqueProcessId);
-    
-    /* Initialize standard file descriptors */
-    Status = TmAbiLinuxInitStandardFds();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("TMABI LINUX: Failed to initialize standard fds: 0x%lx\n", Status);
-        return Status;
-    }
-    
-    /* Initialize dynamic linker context for glibc support */
-    Status = TmDynLinkInitialize(Process);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("TMABI LINUX: Warning: Failed to initialize dynamic linker: 0x%lx\n", Status);
-        /* Non-fatal - static binaries will still work */
-    }
-    
-    /* Process data will be initialized in LoadImage */
     return STATUS_SUCCESS;
 }
 
@@ -1017,18 +1270,54 @@ NTAPI
 TmAbiLinuxProcessDestroy(
     _Inout_ PEPROCESS Process)
 {
+    PTM_LINUX_PROCESS_DATA LinuxData;
+    NTSTATUS ExitStatus;
+
     if (Process == NULL) return;
-    
-    DPRINT1("TMABI LINUX: Process destroy for PID %lu\n", Process->UniqueProcessId);
-    
-    if (Process->AbiProcessData != NULL)
+
+    /*
+     * Called by the process manager when the last thread exits, in the
+     * context of that process, whatever ended it: exit(), a fatal signal,
+     * kernel termination or NT TerminateProcess. This is the only place the
+     * Linux per-process state is released.
+     */
+    LinuxData = Process->AbiProcessData;
+    if (LinuxData == NULL) return;
+
+    DPRINT1("TMABI LINUX: Process destroy for PID %lu\n",
+            (ULONG)(ULONG_PTR)Process->UniqueProcessId);
+
+    /* Tell the parent. exit() and the fatal-signal paths have recorded the
+     * exact status already (this call then changes nothing); otherwise derive one from
+     * the NT exit status, which is 128 + signal for those paths. */
+    TmLinuxItimerRelease(LinuxData);
+    TmLinuxPosixTimersRelease(LinuxData);
     {
-        /* Clean up dynamic linker resources first */
-        TmDynLinkCleanup(Process);
-        
-        ExFreePoolWithTag(Process->AbiProcessData, 'nLmT');
-        Process->AbiProcessData = NULL;
+        PVOID Table;
+
+        /* /proc readers look at this table under the signal lock */
+        TmLinuxSignalLockProcessData();
+        Table = LinuxData->FdTable;
+        LinuxData->FdTable = NULL;
+        TmLinuxSignalUnlockProcessData();
+        TmfsFdTableDestroy(Table);
     }
+    ExitStatus = Process->ExitStatus;
+    TmLinuxNoteProcessExit(Process,
+                           LinuxData->ExitRecorded ? LinuxData->ExitWaitStatus :
+                           (ExitStatus > 128 && ExitStatus <= 128 + 64)
+                           ? (LONG)(ExitStatus - 128)
+                           : (LONG)((ExitStatus & 0xFF) << 8));
+
+    TmLinuxVforkRelease(Process, FALSE);    /* killed while a vfork child */
+    TmLinuxProcRemoveProcess(Process);
+    TmLinuxSignalSetProcessData(Process, NULL);
+    if (LinuxData->CurrentWorkingDirectory != NULL)
+    {
+        TmfsDereferenceDentry(LinuxData->CurrentWorkingDirectory);
+    }
+    TmLinuxMmRelease(LinuxData->Mm);
+    ExFreePoolWithTag(LinuxData, 'nLmT');
 }
 
 /*
@@ -1048,15 +1337,80 @@ typedef struct _TM_LINUX_FD_ENTRY {
  */
 static
 VOID
+TmAbiLinuxSyscallDispatchOne(
+    _Inout_ PKTRAP_FRAME Frame);
+
+static
+VOID
 NTAPI
 TmAbiLinuxSyscallDispatch(
     _Inout_ PKTRAP_FRAME Frame)
 {
+    ULONG SyscallNum;
+
     if (Frame == NULL) return;
-    
+
+    /* Every thread that makes a Linux system call has its Linux data */
+    if (TmLinuxCurrentThreadData() == NULL)
+    {
+        Frame->Rax = (ULONG_PTR)-12;   /* -ENOMEM */
+        return;
+    }
+
+    /* A signal that arrived while the process ran in user mode is handled
+     * first; the system call is then made again (tmabi_linux_signal.c). */
+    if (TmLinuxSignalsBeforeSyscall(Frame))
+    {
+        return;
+    }
+
+    SyscallNum = (ULONG)Frame->Rax;
+    TmAbiLinuxSyscallDispatchOne(Frame);
+    TmLinuxSignalsAfterSyscall(Frame, SyscallNum);
+}
+
+static
+VOID
+TmAbiLinuxSyscallDispatchOne(
+    _Inout_ PKTRAP_FRAME Frame)
+{
     ULONG SyscallNum = (ULONG)Frame->Rax;
     PEPROCESS Process = PsGetCurrentProcess();
     PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Process->AbiProcessData;
+    
+    /* Check seccomp before executing syscall */
+    if (LinuxData != NULL && LinuxData->SeccompMode != 0)
+    {
+        BOOLEAN Allowed;
+        ULONG Action;
+        
+        TmLinuxCheckSeccomp(Process, SyscallNum, &Allowed, &Action);
+        
+        if (!Allowed)
+        {
+            DPRINT1("TMABI LINUX: Syscall %lu blocked by seccomp (action=%lu)\n", SyscallNum, Action);
+            
+            if (Action == 1)  /* SECCOMP_RET_KILL_PROCESS */
+            {
+                /* Kill the process */
+                PsTerminateProcess(Process, STATUS_ACCESS_DENIED);
+                return;
+            }
+            else if (Action == 2)  /* SECCOMP_RET_TRAP */
+            {
+                /* Send SIGSYS signal */
+                TmLinuxDeliverSignal(Process, 31);  /* SIGSYS */
+                Frame->Rax = (ULONG_PTR)-38;  /* -ENOSYS */
+                return;
+            }
+            else
+            {
+                /* Return error */
+                Frame->Rax = (ULONG_PTR)-1;  /* -EPERM */
+                return;
+            }
+        }
+    }
     
     /* Extract arguments from x86-64 registers:
      * arg0: RDI
@@ -1071,157 +1425,13 @@ TmAbiLinuxSyscallDispatch(
     {
         case 0:  /* sys_read */
         {
-            int fd = (int)Frame->Rdi;
-            PVOID buf = (PVOID)Frame->Rsi;
-            SIZE_T count = (SIZE_T)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_read(fd=%d, buf=0x%p, count=%llu)\n", fd, buf, count);
-            
-            /* Get file from descriptor table */
-            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
-            if (file == NULL)
-            {
-                Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
-                break;
-            }
-            
-            /* Check if this is a pipe */
-            if (file->IsPipeReadEnd)
-            {
-                __try
-                {
-                    ProbeForWrite(buf, count, 1);
-                    
-                    ULONG bytesRead;
-                    NTSTATUS status = TmfsReadPipe(file, buf, (ULONG)count, &bytesRead);
-                    
-                    if (NT_SUCCESS(status))
-                    {
-                        Frame->Rax = (LONG_PTR)bytesRead;
-                    }
-                    else if (status == STATUS_PIPE_BROKEN)
-                    {
-                        Frame->Rax = 0;  /* EOF */
-                    }
-                    else if (status == STATUS_PIPE_EMPTY)
-                    {
-                        Frame->Rax = (ULONG_PTR)-11;  /* -EAGAIN */
-                    }
-                    else
-                    {
-                        Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                    }
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-                }
-                break;
-            }
-            
-            /* Regular file/device read */
-            __try
-            {
-                ProbeForWrite(buf, count, 1);
-                
-                ULONG bytesRead;
-                NTSTATUS status = TmfsReadFile(file, buf, (ULONG)count, &bytesRead);
-                
-                if (NT_SUCCESS(status))
-                {
-                    Frame->Rax = (LONG_PTR)bytesRead;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysRead((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx));
             break;
         }
         
         case 1:  /* sys_write */
         {
-            int fd = (int)Frame->Rdi;
-            PVOID buf = (PVOID)Frame->Rsi;
-            SIZE_T count = (SIZE_T)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_write(fd=%d, buf=0x%p, count=%llu)\n", fd, buf, count);
-            
-            /* Get file from descriptor table */
-            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
-            if (file == NULL)
-            {
-                Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
-                break;
-            }
-            
-            /* Check if this is a pipe */
-            if (file->IsPipeWriteEnd)
-            {
-                __try
-                {
-                    ProbeForWrite(buf, count, 1);
-                    
-                    ULONG bytesWritten;
-                    NTSTATUS status = TmfsWritePipe(file, buf, (ULONG)count, &bytesWritten);
-                    
-                    if (NT_SUCCESS(status))
-                    {
-                        Frame->Rax = (LONG_PTR)bytesWritten;
-                    }
-                    else if (status == STATUS_PIPE_BROKEN)
-                    {
-                        Frame->Rax = (ULONG_PTR)-32;  /* -EPIPE */
-                    }
-                    else if (status == STATUS_PIPE_BUSY)
-                    {
-                        Frame->Rax = (ULONG_PTR)-11;  /* -EAGAIN */
-                    }
-                    else
-                    {
-                        Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                    }
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-                }
-                break;
-            }
-            
-            /* Regular file/device write */
-            __try
-            {
-                ProbeForWrite(buf, count, 1);
-                
-                ULONG bytesWritten;
-                NTSTATUS status = TmfsWriteFile(file, buf, (ULONG)count, &bytesWritten);
-                
-                if (NT_SUCCESS(status))
-                {
-                    Frame->Rax = (LONG_PTR)bytesWritten;
-                }
-                else if (status == STATUS_ACCESS_DENIED)
-                {
-                    Frame->Rax = (ULONG_PTR)-13;  /* -EACCES */
-                }
-                else if (status == STATUS_NO_SUCH_FILE)
-                {
-                    Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysWrite((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx));
             break;
         }
         
@@ -1231,16 +1441,8 @@ TmAbiLinuxSyscallDispatch(
             
             DPRINT1("TMABI LINUX: sys_close(fd=%d)\n", fd);
             
-            /* Get file from descriptor table first to check if it's a pipe */
-            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
-            
-            /* Handle pipe close */
-            if (file != NULL && (file->IsPipeReadEnd || file->IsPipeWriteEnd))
-            {
-                TmfsClosePipeEnd(file);
-            }
-            
-            /* Free the file descriptor */
+            /* Drop the descriptor; the last reference closes the file,
+             * including pipe ends (TmfsCloseFile) */
             LONG_PTR result = TmfsFreeFd((ULONG)fd);
             if (result == 0)
             {
@@ -1254,141 +1456,110 @@ TmAbiLinuxSyscallDispatch(
         }
         
         case 4:  /* sys_stat */
-        case 5:  /* sys_fstat */
         case 6:  /* sys_lstat */
         {
-            /* Return minimal stat structure */
-            PVOID statbuf = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_stat/fstat/lstat(buf=0x%p)\n", statbuf);
-            
-            __try
-            {
-                ProbeForWrite(statbuf, 144, 8);
-                RtlZeroMemory(statbuf, 144);
-                Frame->Rax = 0;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFstatat(-100, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi, SyscallNum == 6 ? 0x100 : 0));
+            break;
+        }
+        
+        case 5:  /* sys_fstat */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFstat((LONG)Frame->Rdi, (PVOID)Frame->Rsi));
+            break;
+        }
+        
+        case 19:  /* sys_readv */
+        case 20:  /* sys_writev */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysReadvWritev((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (LONG)Frame->Rdx, SyscallNum == 20));
             break;
         }
         
         case 8:  /* sys_lseek */
         {
-            int fd = (int)Frame->Rdi;
-            LONG64 offset = (LONG64)Frame->Rsi;
-            int whence = (int)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_lseek(fd=%d, offset=%lld, whence=%d)\n", fd, offset, whence);
-            
-            /* For now, return current offset */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysLseek((LONG)Frame->Rdi, (LONG64)Frame->Rsi, (ULONG)Frame->Rdx));
             break;
         }
         
         case 9:  /* sys_mmap */
         {
-            PVOID addr = (PVOID)Frame->Rdi;
-            SIZE_T length = (SIZE_T)Frame->Rsi;
-            int prot = (int)Frame->Rdx;
-            int flags = (int)Frame->R10;
-            int fd = (int)Frame->R8;
-            LONG64 offset = (LONG64)Frame->R9;
-            
-            DPRINT1("TMABI LINUX: sys_mmap(addr=0x%p, length=%llu, prot=%d, flags=%d, fd=%d, offset=%lld)\n",
-                    addr, length, prot, flags, fd, offset);
-            
-            /* For anonymous mappings, allocate memory */
-            if (flags & 0x20)  /* MAP_ANONYMOUS */
-            {
-                HANDLE ProcessHandle;
-                NTSTATUS Status = ObOpenObjectByPointer(
-                    Process,
-                    OBJ_KERNEL_HANDLE,
-                    NULL,
-                    PROCESS_ALL_ACCESS,
-                    *PsProcessType,
-                    KernelMode,
-                    &ProcessHandle
-                );
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-                    break;
-                }
-                
-                PVOID BaseAddress = addr;
-                SIZE_T RegionSize = length;
-                
-                /* Determine protection flags */
-                ULONG Protect = PAGE_READWRITE;
-                if (prot & 0x4)  /* PROT_EXEC */
-                {
-                    Protect = (prot & 0x2) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
-                }
-                else if (prot & 0x2)  /* PROT_WRITE */
-                {
-                    Protect = PAGE_READWRITE;
-                }
-                else  /* PROT_READ only */
-                {
-                    Protect = PAGE_READONLY;
-                }
-                
-                Status = ZwAllocateVirtualMemory(
-                    ProcessHandle,
-                    &BaseAddress,
-                    0,
-                    &RegionSize,
-                    MEM_COMMIT | MEM_RESERVE,
-                    Protect
-                );
-                
-                ZwClose(ProcessHandle);
-                
-                if (NT_SUCCESS(Status))
-                {
-                    /* Zero the memory for MAP_ANONYMOUS */
-                    RtlZeroMemory(BaseAddress, RegionSize);
-                    Frame->Rax = (ULONG_PTR)BaseAddress;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-                }
-            }
-            else
-            {
-                /* File-backed mappings not yet supported */
-                DPRINT1("TMABI LINUX: File-backed mmap not yet supported\n");
-                Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMmap((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi,
+                                                   (ULONG)Frame->Rdx, (ULONG)Frame->R10,
+                                                   (LONG)Frame->R8, (ULONG64)Frame->R9);
             break;
         }
-        
+
+        case 17:  /* sys_pread64 */
+        case 18:  /* sys_pwrite64 */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPread((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                    (SIZE_T)Frame->Rdx, (LONG64)Frame->R10,
+                                                    (BOOLEAN)(SyscallNum == 18));
+            break;
+        }
+
+        case 324:  /* sys_membarrier */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMembarrier((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (LONG)Frame->Rdx);
+            break;
+        }
+
+        case 309:  /* sys_getcpu */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetcpu((PULONG)Frame->Rdi, (PULONG)Frame->Rsi);
+            break;
+        }
+
+        case 203:  /* sys_sched_setaffinity */
+        case 204:  /* sys_sched_getaffinity */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSchedAffinity((LONG)Frame->Rdi, (SIZE_T)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                            (BOOLEAN)(SyscallNum == 203));
+            break;
+        }
+
+        case 334:  /* sys_rseq */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRseq((PVOID)Frame->Rdi, (ULONG)Frame->Rsi, (LONG)Frame->Rdx,
+                                                   (ULONG)Frame->R10);
+            break;
+        }
+
+        case 25:  /* sys_mremap */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMremap((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                     (ULONG)Frame->R10, (ULONG_PTR)Frame->R8);
+            break;
+        }
+
+        case 28:  /* sys_madvise */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMadvise((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+        }
+
+        case 24:  /* sys_sched_yield */
+        {
+            ZwYieldExecution();
+            Frame->Rax = 0;
+            break;
+        }
+
+        case 26:  /* sys_msync */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMsync((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+        }
+
         case 10:  /* sys_mprotect */
         {
-            PVOID addr = (PVOID)Frame->Rdi;
-            SIZE_T len = (SIZE_T)Frame->Rsi;
-            int prot = (int)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_mprotect(addr=0x%p, len=%llu, prot=%d)\n", addr, len, prot);
-            
-            Frame->Rax = 0;  /* Success */
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysMprotect((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, (ULONG)Frame->Rdx));
             break;
         }
         
         case 11:  /* sys_munmap */
         {
-            PVOID addr = (PVOID)Frame->Rdi;
-            SIZE_T length = (SIZE_T)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_munmap(addr=0x%p, length=%llu)\n", addr, length);
-            
-            Frame->Rax = 0;  /* Success */
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysMunmap((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi));
             break;
         }
         
@@ -1418,20 +1589,290 @@ TmAbiLinuxSyscallDispatch(
             
             DPRINT1("TMABI LINUX: sys_ioctl(fd=%d, request=0x%lx, argp=0x%p)\n", fd, request, argp);
             
-            /* For now, return success for common ioctls */
-            Frame->Rax = 0;
+            /* Get file from descriptor table */
+            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
+            
+            if (file != NULL && file->SpecialType == TM_SPECIAL_TTY)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxTtyIoctl(file->SpecialContext, request, argp);
+                break;
+            }
+            if (file != NULL && file->SpecialType == TM_SPECIAL_UNIX)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxUnixIoctl(file, request, argp);
+                break;
+            }
+            if (file != NULL && file->SpecialType == TM_SPECIAL_INOTIFY)
+            {
+                if (request == 0x541B)  /* FIONREAD */
+                {
+                    LONG Queued = (LONG)TmLinuxInotifyQueuedBytes(file);
+
+                    Frame->Rax = (ULONG_PTR)TmLinuxCopyToUser(argp, &Queued, sizeof(Queued), 1);
+                }
+                else
+                {
+                    Frame->Rax = (ULONG_PTR)-25;    /* -ENOTTY */
+                }
+                break;
+            }
+
+            /* Handle PTY-specific ioctls */
+            if (file != NULL && (file->IsPtyMaster || file->IsPtySlave))
+            {
+                ULONG Result;
+                NTSTATUS Status = TmfsPtyIoctl(file, request, argp, &Result);
+                
+                if (NT_SUCCESS(Status))
+                {
+                    Frame->Rax = 0;
+                }
+                else
+                {
+                    Frame->Rax = (ULONG_PTR)-25;  /* -ENOTTY */
+                }
+                break;
+            }
+            
+            if (file == NULL)
+            {
+                Frame->Rax = (ULONG_PTR)-9;   /* -EBADF */
+                break;
+            }
+            if (file->Inode == NULL || file->Inode->FileType != TMFS_FILE_CHARDEV ||
+                file->Inode->DevType != TMFS_DEV_TTY)
+            {
+                /* Pipes, files and other devices are not terminals; isatty()
+                 * depends on this answer */
+                Frame->Rax = (ULONG_PTR)-25;  /* -ENOTTY */
+                break;
+            }
+
+            /* Terminal I/O ioctls */
+            switch (request)
+            {
+                case 0x5401:  /* TCGETS - Get terminal attributes */
+                {
+                    /* struct termios */
+                    typedef struct {
+                        ULONG c_iflag;
+                        ULONG c_oflag;
+                        ULONG c_cflag;
+                        ULONG c_lflag;
+                        UCHAR c_cc[32];
+                    } TERMIO;
+                    
+                    __try
+                    {
+                        ProbeForWrite(argp, sizeof(TERMIO), 1);
+                        RtlZeroMemory(argp, sizeof(TERMIO));
+                        
+                        TERMIO *Term = (TERMIO *)argp;
+                        
+                        /* Set reasonable defaults */
+                        Term->c_iflag = 0x2D00;  /* ICRNL | IXON | IXANY | IMAXBEL */
+                        Term->c_oflag = 0x0005;  /* OPOST | ONLCR */
+                        Term->c_cflag = 0x00BF;  /* B38400 | CS8 | CREAD */
+                        Term->c_lflag = 0x8A3B;  /* ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN */
+                        
+                        /* Control characters */
+                        Term->c_cc[0] = 3;    /* VINTR = Ctrl+C */
+                        Term->c_cc[1] = 28;   /* VQUIT = Ctrl+\ */
+                        Term->c_cc[2] = 127;  /* VERASE = DEL */
+                        Term->c_cc[3] = 21;   /* VKILL = Ctrl+U */
+                        Term->c_cc[4] = 4;    /* VEOF = Ctrl+D */
+                        Term->c_cc[5] = 0;    /* VTIME */
+                        Term->c_cc[6] = 1;    /* VMIN */
+                        Term->c_cc[7] = 0;    /* VSWTC */
+                        Term->c_cc[8] = 26;   /* VSTART = Ctrl+Z */
+                        Term->c_cc[9] = 19;   /* VSTOP = Ctrl+S */
+                        Term->c_cc[10] = 26;  /* VSUSP = Ctrl+Z */
+                        Term->c_cc[11] = 255; /* VEOL */
+                        Term->c_cc[12] = 18;  /* VREPRINT = Ctrl+R */
+                        Term->c_cc[13] = 15;  /* VDISCARD = Ctrl+O */
+                        Term->c_cc[14] = 23;  /* VWERASE = Ctrl+W */
+                        Term->c_cc[15] = 22;  /* VLNEXT = Ctrl+V */
+                        Term->c_cc[16] = 0;   /* VEOL2 */
+                        
+                        Frame->Rax = 0;
+                    }
+                    __except (EXCEPTION_EXECUTE_HANDLER)
+                    {
+                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                    }
+                    break;
+                }
+                
+                case 0x5402:  /* TCSETS - Set terminal attributes */
+                {
+                    /* Just accept the settings for now */
+                    Frame->Rax = 0;
+                    break;
+                }
+                
+                case 0x5403:  /* TCSETSW - Set terminal attributes (wait for output) */
+                case 0x5404:  /* TCSETSF - Set terminal attributes (wait for output, flush input) */
+                {
+                    Frame->Rax = 0;
+                    break;
+                }
+                
+                case 0x5409:  /* TIOCGPGRP - Get foreground process group */
+                {
+                    __try
+                    {
+                        ProbeForWrite(argp, sizeof(ULONG), sizeof(ULONG));
+                        
+                        /* Check if this is a PTY device */
+                        PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
+                        if (file != NULL && (file->IsPtyMaster || file->IsPtySlave))
+                        {
+                            ULONG Pgid;
+                            NTSTATUS Status = TmLinuxTcgetpgrp(file, &Pgid);
+                            if (NT_SUCCESS(Status))
+                            {
+                                *(PULONG)argp = Pgid;
+                                Frame->Rax = 0;
+                            }
+                            else
+                            {
+                                Frame->Rax = (ULONG_PTR)-25;  /* -ENOTTY */
+                            }
+                        }
+                        else if (LinuxData != NULL && LinuxData->ProcessGroupId != NULL)
+                        {
+                            *(PULONG)argp = (ULONG)(ULONG_PTR)LinuxData->ProcessGroupId;
+                            Frame->Rax = 0;
+                        }
+                        else
+                        {
+                            *(PULONG)argp = (ULONG)(ULONG_PTR)Process->UniqueProcessId;
+                            Frame->Rax = 0;
+                        }
+                    }
+                    __except (EXCEPTION_EXECUTE_HANDLER)
+                    {
+                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                    }
+                    break;
+                }
+                
+                case 0x540A:  /* TIOCSPGRP - Set foreground process group */
+                {
+                    __try
+                    {
+                        ProbeForRead(argp, sizeof(ULONG), sizeof(ULONG));
+                        ULONG Pgid = *(PULONG)argp;
+                        
+                        /* Check if this is a PTY device */
+                        PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
+                        if (file != NULL && (file->IsPtyMaster || file->IsPtySlave))
+                        {
+                            NTSTATUS Status = TmLinuxTcsetpgrp(file, Pgid);
+                            if (NT_SUCCESS(Status))
+                            {
+                                Frame->Rax = 0;
+                            }
+                            else
+                            {
+                                Frame->Rax = (ULONG_PTR)-25;  /* -ENOTTY */
+                            }
+                        }
+                        else if (LinuxData != NULL)
+                        {
+                            LinuxData->ProcessGroupId = (PVOID)(ULONG_PTR)Pgid;
+                            Frame->Rax = 0;
+                        }
+                        else
+                        {
+                            Frame->Rax = (ULONG_PTR)-3;  /* -ESRCH */
+                        }
+                    }
+                    __except (EXCEPTION_EXECUTE_HANDLER)
+                    {
+                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                    }
+                    break;
+                }
+                
+                case 0x5413:  /* TIOCGWINSZ - Get window size */
+                {
+                    /* struct winsize */
+                    typedef struct {
+                        USHORT ws_row;
+                        USHORT ws_col;
+                        USHORT ws_xpixel;
+                        USHORT ws_ypixel;
+                    } WINSIZE;
+                    
+                    __try
+                    {
+                        ProbeForWrite(argp, sizeof(WINSIZE), sizeof(USHORT));
+                        
+                        WINSIZE *WinSize = (WINSIZE *)argp;
+                        WinSize->ws_row = 24;
+                        WinSize->ws_col = 80;
+                        WinSize->ws_xpixel = 0;
+                        WinSize->ws_ypixel = 0;
+                        
+                        Frame->Rax = 0;
+                    }
+                    __except (EXCEPTION_EXECUTE_HANDLER)
+                    {
+                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                    }
+                    break;
+                }
+                
+                case 0x5414:  /* TIOCSWINSZ - Set window size */
+                {
+                    /* Just accept it for now */
+                    Frame->Rax = 0;
+                    break;
+                }
+                
+                default:
+                    /* Unknown ioctl - return success for compatibility */
+                    Frame->Rax = 0;
+                    break;
+            }
+            break;
+        }
+        
+        case 95:  /* sys_umask */
+        {
+            if (LinuxData == NULL)
+            {
+                Frame->Rax = 022;
+                break;
+            }
+            Frame->Rax = LinuxData->Umask;
+            LinuxData->Umask = (ULONG)Frame->Rdi & 0777;
             break;
         }
         
         case 21:  /* sys_access */
         {
-            PUNICODE_STRING pathname = (PUNICODE_STRING)Frame->Rdi;
-            int mode = (int)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_access(path=0x%p, mode=%d)\n", pathname, mode);
-            
-            /* For now, return success */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFaccessat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi, 0));
+            break;
+        }
+        
+        case 269:  /* sys_faccessat */
+        case 439:  /* sys_faccessat2 */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFaccessat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx, SyscallNum == 439 ? (ULONG)Frame->R10 : 0));
+            break;
+        }
+        
+        case 81:  /* sys_fchdir */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFchdir((LONG)Frame->Rdi));
+            break;
+        }
+        
+        case 302:  /* sys_prlimit64 */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysPrlimit64((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (PVOID)Frame->Rdx, (PVOID)Frame->R10));
             break;
         }
         
@@ -1441,14 +1882,126 @@ TmAbiLinuxSyscallDispatch(
             break;
         }
         
+        case 110:  /* sys_getppid */
+        {
+            if (LinuxData != NULL && LinuxData->ParentProcessId != NULL)
+            {
+                Frame->Rax = (ULONG_PTR)LinuxData->ParentProcessId;
+            }
+            else
+            {
+                /* Return init process (PID 1) if no parent */
+                Frame->Rax = 1;
+            }
+            break;
+        }
+        
+        case 111:  /* sys_getpgrp */
+        {
+            if (LinuxData != NULL && LinuxData->ProcessGroupId != NULL)
+            {
+                Frame->Rax = (ULONG_PTR)LinuxData->ProcessGroupId;
+            }
+            else
+            {
+                /* Default to own PID */
+                Frame->Rax = (ULONG_PTR)Process->UniqueProcessId;
+            }
+            break;
+        }
+        
+        case 186:  /* sys_gettid */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGettid();
+            break;
+        }
+        
+        case 96:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGettimeofday((PVOID)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+        }
+
+        case 201:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTime((PVOID)Frame->Rdi);
+            break;
+        }
+
+        case 228:  /* sys_clock_gettime */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysClockGettime((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+        }
+        
+        case 158:  /* sys_arch_prctl */
+        {
+            int code = (int)Frame->Rdi;
+            ULONG64 addr = (ULONG64)Frame->Rsi;
+            
+            DPRINT1("TMABI LINUX: sys_arch_prctl(code=0x%x, addr=0x%llx)\n", code, addr);
+            
+            /* ARCH_SET_FS = 0x1002 */
+            if (code == 0x1002)
+            {
+                if (addr >= (ULONG64)MmUserProbeAddress)
+                {
+                    Frame->Rax = (ULONG_PTR)-1;
+                }
+                else if (LinuxData != NULL)
+                {
+                    /* Per thread (TLS); a new process's first thread
+                     * starts from the process value */
+                    PsGetCurrentThread()->AbiFsBase = addr;
+                    PsGetCurrentThread()->AbiFsBaseValid = TRUE;
+                    __writemsr(MSR_FS_BASE, addr);
+                    DPRINT1("TMABI LINUX: FS base set to 0x%llx\n", addr);
+                    Frame->Rax = 0;
+                }
+                else
+                {
+                    Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+                }
+            }
+            /* ARCH_GET_FS = 0x1003 */
+            else if (code == 0x1003)
+            {
+                if (LinuxData != NULL)
+                {
+                    __try
+                    {
+                        ProbeForWrite((PVOID)addr, sizeof(ULONG64), sizeof(ULONG64));
+                        *(PULONG64)addr = PsGetCurrentThread()->AbiFsBase;
+                        Frame->Rax = 0;
+                    }
+                    __except (EXCEPTION_EXECUTE_HANDLER)
+                    {
+                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                    }
+                }
+                else
+                {
+                    Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+                }
+            }
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+            }
+            break;
+        }
+        
         case 60:  /* sys_exit */
         {
             int status = (int)Frame->Rdi;
             
             DPRINT1("TMABI LINUX: sys_exit(status=%d)\n", status);
             
-            /* Terminate the current thread */
-            PsTerminateSystemThread(status);
+            /*
+             * exit() ends the calling thread; the last thread ending is
+             * the end of the process (tmabi_linux_thread.c).
+             */
+            TmLinuxSysExitThread(status);
             
             /* Should not reach here */
             Frame->Rax = (ULONG_PTR)-3;  /* -ESRCH */
@@ -1492,1117 +2045,216 @@ TmAbiLinuxSyscallDispatch(
         
         case 72:  /* sys_fcntl */
         {
-            int fd = (int)Frame->Rdi;
-            int cmd = (int)Frame->Rsi;
-            PVOID arg = (PVOID)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_fcntl(fd=%d, cmd=%d, arg=0x%p)\n", fd, cmd, arg);
-            
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFcntl((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (ULONG64)Frame->Rdx));
+            break;
+        }
+        
+        case 76:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTruncate((PCSTR)Frame->Rdi, (LONG64)Frame->Rsi);
+            break;
+        }
+
+        case 77:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFtruncate((LONG)Frame->Rdi, (LONG64)Frame->Rsi);
+            break;
+        }
+
+        case 258:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMkdirat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 263:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUnlinkat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 264:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRenameat2((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (LONG)Frame->Rdx,
+                                                         (PCSTR)Frame->R10, 0);
+            break;
+
+        case 316:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRenameat2((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (LONG)Frame->Rdx,
+                                                         (PCSTR)Frame->R10, (ULONG)Frame->R8);
+            break;
+
+        case 266:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSymlinkat((PCSTR)Frame->Rdi, (LONG)Frame->Rsi, (PCSTR)Frame->Rdx);
+            break;
+
+        case 94:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchownat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi, (ULONG)Frame->Rdx, 0x100);
+            break;
+
+        case 260:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchownat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                        (ULONG)Frame->R10, (ULONG)Frame->R8);
+            break;
+
+        case 268:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 74:
+        case 75:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSyncFd((LONG)Frame->Rdi, TRUE);
+            break;
+
+        case 306:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSyncFd((LONG)Frame->Rdi, FALSE);
+            break;
+
+        case 162:
             Frame->Rax = 0;
             break;
-        }
-        
-        case 76:  /* sys_truncate */
+
+        case 221:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFadvise((LONG)Frame->Rdi, (LONG64)Frame->Rsi, (LONG64)Frame->Rdx,
+                                                       (LONG)Frame->R10);
+            break;
+
+        case 118:
+        case 120:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetresid((PULONG)Frame->Rdi, (PULONG)Frame->Rsi, (PULONG)Frame->Rdx);
+            break;
+
+        case 222:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerCreate((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (PLONG)Frame->Rdx);
+            break;
+
+        case 223:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerSettime((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                            (PVOID)Frame->R10);
+            break;
+
+        case 224:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerGettime((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+
+        case 225:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerGetoverrun((LONG)Frame->Rdi);
+            break;
+
+        case 226:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerDelete((LONG)Frame->Rdi);
+            break;
+
+        case 326:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysCopyFileRange((LONG)Frame->Rdi, (PLONG64)Frame->Rsi, (LONG)Frame->Rdx,
+                                                             (PLONG64)Frame->R10, (SIZE_T)Frame->R8, (ULONG)Frame->R9);
+            break;
+
+        case 188: case 189: case 190:   /* setxattr, lsetxattr, fsetxattr */
+        case 191: case 192: case 193:   /* getxattr, lgetxattr, fgetxattr */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysXattr((ULONG)SyscallNum,
+                                                    (SyscallNum % 3 == 1) ? NULL : (PCSTR)Frame->Rdi,
+                                                    (LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                    (SIZE_T)Frame->R10, (ULONG)Frame->R8);
+            break;
+
+        case 194: case 195: case 196:   /* listxattr, llistxattr, flistxattr */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysXattr((ULONG)SyscallNum,
+                                                    (SyscallNum == 196) ? NULL : (PCSTR)Frame->Rdi,
+                                                    (LONG)Frame->Rdi, NULL, (PVOID)Frame->Rsi,
+                                                    (SIZE_T)Frame->Rdx, 0);
+            break;
+
+        case 197: case 198: case 199:   /* removexattr, lremovexattr, fremovexattr */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysXattr((ULONG)SyscallNum,
+                                                    (SyscallNum == 199) ? NULL : (PCSTR)Frame->Rdi,
+                                                    (LONG)Frame->Rdi, (PCSTR)Frame->Rsi, NULL, 0, 0);
+            break;
+
+        case 253:  /* sys_inotify_init */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysInotifyInit1(0);
+            break;
+
+        case 294:  /* sys_inotify_init1 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysInotifyInit1((ULONG)Frame->Rdi);
+            break;
+
+        case 254:  /* sys_inotify_add_watch */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysInotifyAddWatch((LONG)Frame->Rdi, (PCSTR)Frame->Rsi,
+                                                              (ULONG)Frame->Rdx);
+            break;
+
+        case 255:  /* sys_inotify_rm_watch */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysInotifyRmWatch((LONG)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+
+        case 276:  /* sys_tee */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTee((LONG)Frame->Rdi, (LONG)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                  (ULONG)Frame->R10);
+            break;
+
+        case 278:  /* sys_vmsplice */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysVmsplice((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG64)Frame->Rdx,
+                                                       (ULONG)Frame->R10);
+            break;
+
+        case 275:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSplice((LONG)Frame->Rdi, (PLONG64)Frame->Rsi, (LONG)Frame->Rdx,
+                                                      (PLONG64)Frame->R10, (SIZE_T)Frame->R8, (ULONG)Frame->R9);
+            break;
+
+        case 38:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetitimer((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (PVOID)Frame->Rdx);
+            break;
+
+        case 36:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetitimer((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+
+        case 37:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysAlarm((ULONG)Frame->Rdi);
+            break;
+
+        case 73:
         {
-            PVOID path = (PVOID)Frame->Rdi;
-            LONG64 length = (LONG64)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_truncate(path=0x%p, length=%lld)\n", path, length);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                if (TargetDentry->Inode->FileType == TMFS_FILE_DIRECTORY)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-21;  /* -EISDIR */
-                    break;
-                }
-                
-                PTMFS_FILE OpenFile;
-                Status = TmfsOpenFile(TargetDentry, 2, &OpenFile);  /* O_RDWR */
-                
-                if (NT_SUCCESS(Status))
-                {
-                    Status = TmfsTruncateFile(OpenFile, (ULONG64)length);
-                    TmfsCloseFile(OpenFile);
-                }
-                
-                TmfsDereferenceDentry(TargetDentry);
-                
-                Frame->Rax = NT_SUCCESS(Status) ? 0 : (ULONG_PTR)-5;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFlock((LONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+        }
+
+        case 319:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMemfdCreate((PCSTR)Frame->Rdi, (ULONG)Frame->Rsi);
             break;
         }
         
-        case 77:  /* sys_ftruncate */
-        {
-            int fd = (int)Frame->Rdi;
-            LONG64 length = (LONG64)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_ftruncate(fd=%d, length=%lld)\n", fd, length);
-            
-            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
-            if (file == NULL)
-            {
-                Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
-                break;
-            }
-            
-            __try
-            {
-                NTSTATUS status = TmfsTruncateFile(file, (ULONG64)length);
-                if (NT_SUCCESS(status))
-                {
-                    Frame->Rax = 0;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+        case 82:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRenameat2(-100, (PCSTR)Frame->Rdi, -100, (PCSTR)Frame->Rsi, 0);
             break;
-        }
-        
-        case 82:  /* sys_rename */
-        {
-            PVOID oldpath = (PVOID)Frame->Rdi;
-            PVOID newpath = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_rename(oldpath=0x%p, newpath=0x%p)\n", oldpath, newpath);
-            
-            __try
-            {
-                ProbeForRead(oldpath, 1, 1);
-                ProbeForRead(newpath, 1, 1);
-                
-                /* Read old path */
-                ULONG OldPathLen = 0;
-                while (OldPathLen < 4096)
-                {
-                    if (((PUCHAR)oldpath)[OldPathLen] == '\0')
-                        break;
-                    OldPathLen++;
-                }
-                
-                if (OldPathLen >= 4096 || OldPathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR OldPathBuffer = ExAllocatePoolWithTag(NonPagedPool, OldPathLen + 1, 'PabT');
-                if (OldPathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(OldPathBuffer, oldpath, OldPathLen);
-                OldPathBuffer[OldPathLen] = '\0';
-                
-                /* Read new path */
-                ULONG NewPathLen = 0;
-                while (NewPathLen < 4096)
-                {
-                    if (((PUCHAR)newpath)[NewPathLen] == '\0')
-                        break;
-                    NewPathLen++;
-                }
-                
-                if (NewPathLen >= 4096 || NewPathLen == 0)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR NewPathBuffer = ExAllocatePoolWithTag(NonPagedPool, NewPathLen + 1, 'PabT');
-                if (NewPathBuffer == NULL)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(NewPathBuffer, newpath, NewPathLen);
-                NewPathBuffer[NewPathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                /* Resolve old path */
-                UNICODE_STRING UnicodeOldPath;
-                ANSI_STRING AnsiOldPath;
-                RtlInitAnsiString(&AnsiOldPath, OldPathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodeOldPath, &AnsiOldPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY OldDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodeOldPath, &OldDentry);
-                RtlFreeUnicodeString(&UnicodeOldPath);
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                /* Parse new path to get parent and name */
-                PCHAR LastSlash = strrchr(NewPathBuffer, '/');
-                PTMFS_DENTRY NewParentDentry;
-                PCHAR NewName;
-                
-                if (LastSlash != NULL)
-                {
-                    ULONG DirPathLen = (ULONG)(LastSlash - NewPathBuffer);
-                    if (DirPathLen == 0) DirPathLen = 1;
-                    
-                    PCHAR DirPath = ExAllocatePoolWithTag(NonPagedPool, DirPathLen + 1, 'DpaT');
-                    if (DirPath == NULL)
-                    {
-                        TmfsDereferenceDentry(OldDentry);
-                        ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                        ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-12;
-                        break;
-                    }
-                    
-                    RtlCopyMemory(DirPath, NewPathBuffer, DirPathLen);
-                    DirPath[DirPathLen] = '\0';
-                    
-                    UNICODE_STRING UnicodeDirPath;
-                    ANSI_STRING AnsiDirPath;
-                    RtlInitAnsiString(&AnsiDirPath, DirPath);
-                    Status = RtlAnsiStringToUnicodeString(&UnicodeDirPath, &AnsiDirPath, TRUE);
-                    
-                    if (NT_SUCCESS(Status))
-                    {
-                        Status = TmfsLookupPath(Superblock->Root, &UnicodeDirPath, &NewParentDentry);
-                        RtlFreeUnicodeString(&UnicodeDirPath);
-                    }
-                    
-                    ExFreePoolWithTag(DirPath, 'DpaT');
-                    
-                    if (!NT_SUCCESS(Status))
-                    {
-                        TmfsDereferenceDentry(OldDentry);
-                        ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                        ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-2;
-                        break;
-                    }
-                    
-                    NewName = LastSlash + 1;
-                }
-                else
-                {
-                    NewParentDentry = Superblock->Root;
-                    TmfsReferenceDentry(NewParentDentry);
-                    NewName = NewPathBuffer;
-                }
-                
-                PTMFS_DENTRY OldParentDentry = OldDentry->Parent;
-                Status = TmfsRenameFile(OldParentDentry, OldDentry, NewParentDentry, NewName, (ULONG)strlen(NewName));
-                
-                TmfsDereferenceDentry(OldDentry);
-                TmfsDereferenceDentry(NewParentDentry);
-                ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                
-                if (NT_SUCCESS(Status))
-                {
-                    Frame->Rax = 0;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+
+        case 83:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMkdirat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi);
             break;
-        }
-        
-        case 83:  /* sys_mkdir */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            int mode = (int)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_mkdir(path=0x%p, mode=%d)\n", path, mode);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;  /* -ENAMETOOLONG */
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;  /* -ENOENT */
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY ParentDentry;
-                PCHAR LastSlash = strrchr(PathBuffer, '/');
-                PCHAR DirName;
-                
-                if (LastSlash != NULL)
-                {
-                    ULONG DirPathLen = (ULONG)(LastSlash - PathBuffer);
-                    if (DirPathLen == 0) DirPathLen = 1;
-                    
-                    PCHAR DirPath = ExAllocatePoolWithTag(NonPagedPool, DirPathLen + 1, 'DpaT');
-                    if (DirPath == NULL)
-                    {
-                        RtlFreeUnicodeString(&UnicodePath);
-                        ExFreePoolWithTag(PathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-12;
-                        break;
-                    }
-                    
-                    RtlCopyMemory(DirPath, PathBuffer, DirPathLen);
-                    DirPath[DirPathLen] = '\0';
-                    
-                    ANSI_STRING AnsiDirPath;
-                    UNICODE_STRING UnicodeDirPath;
-                    RtlInitAnsiString(&AnsiDirPath, DirPath);
-                    Status = RtlAnsiStringToUnicodeString(&UnicodeDirPath, &AnsiDirPath, TRUE);
-                    
-                    if (NT_SUCCESS(Status))
-                    {
-                        Status = TmfsLookupPath(Superblock->Root, &UnicodeDirPath, &ParentDentry);
-                        RtlFreeUnicodeString(&UnicodeDirPath);
-                    }
-                    
-                    ExFreePoolWithTag(DirPath, 'DpaT');
-                    
-                    if (!NT_SUCCESS(Status))
-                    {
-                        RtlFreeUnicodeString(&UnicodePath);
-                        ExFreePoolWithTag(PathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-2;
-                        break;
-                    }
-                    
-                    DirName = LastSlash + 1;
-                }
-                else
-                {
-                    ParentDentry = Superblock->Root;
-                    TmfsReferenceDentry(ParentDentry);
-                    DirName = PathBuffer;
-                }
-                
-                PTMFS_DENTRY NewDentry;
-                Status = TmfsCreateDirectory(ParentDentry, DirName, (ULONG)strlen(DirName), (ULONG)mode, &NewDentry);
-                
-                TmfsDereferenceDentry(ParentDentry);
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (NT_SUCCESS(Status))
-                {
-                    TmfsDereferenceDentry(NewDentry);
-                    Frame->Rax = 0;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-17;  /* -EEXIST or error */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+
+        case 84:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUnlinkat(-100, (PCSTR)Frame->Rdi, 0x200);
             break;
-        }
-        
-        case 84:  /* sys_rmdir */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            
-            DPRINT1("TMABI LINUX: sys_rmdir(path=0x%p)\n", path);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                if (TargetDentry->Inode->FileType != TMFS_FILE_DIRECTORY)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-20;  /* -ENOTDIR */
-                    break;
-                }
-                
-                PTMFS_DENTRY ParentDentry = TargetDentry->Parent;
-                if (ParentDentry == NULL)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-1;  /* -EPERM (can't rmdir root) */
-                    break;
-                }
-                
-                Status = TmfsRemoveDirectory(ParentDentry, TargetDentry);
-                TmfsDereferenceDentry(TargetDentry);
-                
-                if (NT_SUCCESS(Status))
-                {
-                    Frame->Rax = 0;
-                }
-                else if (Status == STATUS_DIRECTORY_NOT_EMPTY)
-                {
-                    Frame->Rax = (ULONG_PTR)-39;  /* -ENOTEMPTY */
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
-            break;
-        }
-        
+
         case 86:  /* sys_link */
-        {
-            PVOID oldpath = (PVOID)Frame->Rdi;
-            PVOID newpath = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_link(oldpath=0x%p, newpath=0x%p)\n", oldpath, newpath);
-            
-            __try
-            {
-                ProbeForRead(oldpath, 1, 1);
-                ProbeForRead(newpath, 1, 1);
-                
-                ULONG OldPathLen = 0;
-                while (OldPathLen < 4096)
-                {
-                    if (((PUCHAR)oldpath)[OldPathLen] == '\0')
-                        break;
-                    OldPathLen++;
-                }
-                
-                if (OldPathLen >= 4096 || OldPathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR OldPathBuffer = ExAllocatePoolWithTag(NonPagedPool, OldPathLen + 1, 'PabT');
-                if (OldPathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(OldPathBuffer, oldpath, OldPathLen);
-                OldPathBuffer[OldPathLen] = '\0';
-                
-                ULONG NewPathLen = 0;
-                while (NewPathLen < 4096)
-                {
-                    if (((PUCHAR)newpath)[NewPathLen] == '\0')
-                        break;
-                    NewPathLen++;
-                }
-                
-                if (NewPathLen >= 4096 || NewPathLen == 0)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR NewPathBuffer = ExAllocatePoolWithTag(NonPagedPool, NewPathLen + 1, 'PabT');
-                if (NewPathBuffer == NULL)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(NewPathBuffer, newpath, NewPathLen);
-                NewPathBuffer[NewPathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                /* Resolve old path */
-                UNICODE_STRING UnicodeOldPath;
-                ANSI_STRING AnsiOldPath;
-                RtlInitAnsiString(&AnsiOldPath, OldPathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodeOldPath, &AnsiOldPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY OldDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodeOldPath, &OldDentry);
-                RtlFreeUnicodeString(&UnicodeOldPath);
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                if (OldDentry->Inode->FileType == TMFS_FILE_DIRECTORY)
-                {
-                    TmfsDereferenceDentry(OldDentry);
-                    ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                    ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-1;  /* -EPERM */
-                    break;
-                }
-                
-                /* Parse new path to get parent and name */
-                PCHAR LastSlash = strrchr(NewPathBuffer, '/');
-                PTMFS_DENTRY NewParentDentry;
-                PCHAR NewName;
-                
-                if (LastSlash != NULL)
-                {
-                    ULONG DirPathLen = (ULONG)(LastSlash - NewPathBuffer);
-                    if (DirPathLen == 0) DirPathLen = 1;
-                    
-                    PCHAR DirPath = ExAllocatePoolWithTag(NonPagedPool, DirPathLen + 1, 'DpaT');
-                    if (DirPath == NULL)
-                    {
-                        TmfsDereferenceDentry(OldDentry);
-                        ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                        ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-12;
-                        break;
-                    }
-                    
-                    RtlCopyMemory(DirPath, NewPathBuffer, DirPathLen);
-                    DirPath[DirPathLen] = '\0';
-                    
-                    UNICODE_STRING UnicodeDirPath;
-                    ANSI_STRING AnsiDirPath;
-                    RtlInitAnsiString(&AnsiDirPath, DirPath);
-                    Status = RtlAnsiStringToUnicodeString(&UnicodeDirPath, &AnsiDirPath, TRUE);
-                    
-                    if (NT_SUCCESS(Status))
-                    {
-                        Status = TmfsLookupPath(Superblock->Root, &UnicodeDirPath, &NewParentDentry);
-                        RtlFreeUnicodeString(&UnicodeDirPath);
-                    }
-                    
-                    ExFreePoolWithTag(DirPath, 'DpaT');
-                    
-                    if (!NT_SUCCESS(Status))
-                    {
-                        TmfsDereferenceDentry(OldDentry);
-                        ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                        ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-2;
-                        break;
-                    }
-                    
-                    NewName = LastSlash + 1;
-                }
-                else
-                {
-                    NewParentDentry = Superblock->Root;
-                    TmfsReferenceDentry(NewParentDentry);
-                    NewName = NewPathBuffer;
-                }
-                
-                /* Create hard link - increment link count */
-                OldDentry->Inode->Nlink++;
-                
-                /* Add new dentry pointing to same inode */
-                PTMFS_DENTRY NewDentry = TmfsCreateDentry(NewName, (ULONG)strlen(NewName), OldDentry->Inode, NewParentDentry);
-                
-                if (NewDentry != NULL)
-                {
-                    Status = TmfsAddDentry(NewParentDentry, NewDentry);
-                    if (NT_SUCCESS(Status))
-                    {
-                        TmfsDereferenceDentry(NewDentry);
-                    }
-                    else
-                    {
-                        OldDentry->Inode->Nlink--;
-                        TmfsDestroyDentry(NewDentry);
-                    }
-                }
-                else
-                {
-                    OldDentry->Inode->Nlink--;
-                    Status = STATUS_INSUFFICIENT_RESOURCES;
-                }
-                
-                TmfsDereferenceDentry(OldDentry);
-                TmfsDereferenceDentry(NewParentDentry);
-                ExFreePoolWithTag(OldPathBuffer, 'PabT');
-                ExFreePoolWithTag(NewPathBuffer, 'PabT');
-                
-                Frame->Rax = NT_SUCCESS(Status) ? 0 : (ULONG_PTR)-17;  /* -EEXIST */
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysLinkat(-100, (PCSTR)Frame->Rdi, -100, (PCSTR)Frame->Rsi, 0);
             break;
-        }
-        
-        case 87:  /* sys_unlink */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            
-            DPRINT1("TMABI LINUX: sys_unlink(path=0x%p)\n", path);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                if (TargetDentry->Inode->FileType == TMFS_FILE_DIRECTORY)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-1;  /* -EPERM (can't unlink directories) */
-                    break;
-                }
-                
-                PTMFS_DENTRY ParentDentry = TargetDentry->Parent;
-                if (ParentDentry == NULL)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                Status = TmfsUnlinkFile(ParentDentry, TargetDentry);
-                TmfsDereferenceDentry(TargetDentry);
-                
-                if (NT_SUCCESS(Status))
-                {
-                    Frame->Rax = 0;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+
+        case 265:  /* sys_linkat */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysLinkat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (LONG)Frame->Rdx,
+                                                     (PCSTR)Frame->R10, (ULONG)Frame->R8);
             break;
-        }
-        
-        case 88:  /* sys_symlink */
-        {
-            PVOID target = (PVOID)Frame->Rdi;
-            PVOID linkpath = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_symlink(target=0x%p, linkpath=0x%p)\n", target, linkpath);
-            
-            __try
-            {
-                ProbeForRead(target, 1, 1);
-                ProbeForRead(linkpath, 1, 1);
-                
-                ULONG TargetLen = 0;
-                while (TargetLen < 4096)
-                {
-                    if (((PUCHAR)target)[TargetLen] == '\0')
-                        break;
-                    TargetLen++;
-                }
-                
-                if (TargetLen >= 4096)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR TargetBuffer = ExAllocatePoolWithTag(NonPagedPool, TargetLen + 1, 'PabT');
-                if (TargetBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(TargetBuffer, target, TargetLen);
-                TargetBuffer[TargetLen] = '\0';
-                
-                ULONG LinkPathLen = 0;
-                while (LinkPathLen < 4096)
-                {
-                    if (((PUCHAR)linkpath)[LinkPathLen] == '\0')
-                        break;
-                    LinkPathLen++;
-                }
-                
-                if (LinkPathLen >= 4096 || LinkPathLen == 0)
-                {
-                    ExFreePoolWithTag(TargetBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR LinkPathBuffer = ExAllocatePoolWithTag(NonPagedPool, LinkPathLen + 1, 'PabT');
-                if (LinkPathBuffer == NULL)
-                {
-                    ExFreePoolWithTag(TargetBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(LinkPathBuffer, linkpath, LinkPathLen);
-                LinkPathBuffer[LinkPathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(TargetBuffer, 'PabT');
-                    ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                /* Parse link path to get parent and name */
-                PCHAR LastSlash = strrchr(LinkPathBuffer, '/');
-                PTMFS_DENTRY ParentDentry;
-                PCHAR LinkName;
-                
-                if (LastSlash != NULL)
-                {
-                    ULONG DirPathLen = (ULONG)(LastSlash - LinkPathBuffer);
-                    if (DirPathLen == 0) DirPathLen = 1;
-                    
-                    PCHAR DirPath = ExAllocatePoolWithTag(NonPagedPool, DirPathLen + 1, 'DpaT');
-                    if (DirPath == NULL)
-                    {
-                        ExFreePoolWithTag(TargetBuffer, 'PabT');
-                        ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-12;
-                        break;
-                    }
-                    
-                    RtlCopyMemory(DirPath, LinkPathBuffer, DirPathLen);
-                    DirPath[DirPathLen] = '\0';
-                    
-                    UNICODE_STRING UnicodeDirPath;
-                    ANSI_STRING AnsiDirPath;
-                    RtlInitAnsiString(&AnsiDirPath, DirPath);
-                    NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodeDirPath, &AnsiDirPath, TRUE);
-                    
-                    if (NT_SUCCESS(Status))
-                    {
-                        Status = TmfsLookupPath(Superblock->Root, &UnicodeDirPath, &ParentDentry);
-                        RtlFreeUnicodeString(&UnicodeDirPath);
-                    }
-                    
-                    ExFreePoolWithTag(DirPath, 'DpaT');
-                    
-                    if (!NT_SUCCESS(Status))
-                    {
-                        ExFreePoolWithTag(TargetBuffer, 'PabT');
-                        ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                        Frame->Rax = (ULONG_PTR)-2;
-                        break;
-                    }
-                    
-                    LinkName = LastSlash + 1;
-                }
-                else
-                {
-                    ParentDentry = Superblock->Root;
-                    TmfsReferenceDentry(ParentDentry);
-                    LinkName = LinkPathBuffer;
-                }
-                
-                /* Create symlink inode */
-                PTMFS_INODE SymlinkInode = TmfsCreateInode(Superblock, TMFS_FILE_SYMLINK, 0777);
-                if (SymlinkInode == NULL)
-                {
-                    TmfsDereferenceDentry(ParentDentry);
-                    ExFreePoolWithTag(TargetBuffer, 'PabT');
-                    ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                /* Store target path in inode data */
-                SymlinkInode->Data = ExAllocatePoolWithTag(NonPagedPool, TargetLen + 1, 'DsmT');
-                if (SymlinkInode->Data == NULL)
-                {
-                    TmfsDestroyInode(SymlinkInode);
-                    TmfsDereferenceDentry(ParentDentry);
-                    ExFreePoolWithTag(TargetBuffer, 'PabT');
-                    ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(SymlinkInode->Data, TargetBuffer, TargetLen);
-                ((PCHAR)SymlinkInode->Data)[TargetLen] = '\0';
-                SymlinkInode->Size = TargetLen;
-                
-                /* Create dentry for symlink */
-                PTMFS_DENTRY SymlinkDentry = TmfsCreateDentry(LinkName, (ULONG)strlen(LinkName), SymlinkInode, ParentDentry);
-                
-                NTSTATUS Status;
-                if (SymlinkDentry != NULL)
-                {
-                    Status = TmfsAddDentry(ParentDentry, SymlinkDentry);
-                    if (NT_SUCCESS(Status))
-                    {
-                        TmfsDereferenceDentry(SymlinkDentry);
-                    }
-                    else
-                    {
-                        TmfsDestroyInode(SymlinkInode);
-                    }
-                }
-                else
-                {
-                    TmfsDestroyInode(SymlinkInode);
-                    Status = STATUS_INSUFFICIENT_RESOURCES;
-                }
-                
-                TmfsDereferenceDentry(ParentDentry);
-                ExFreePoolWithTag(TargetBuffer, 'PabT');
-                ExFreePoolWithTag(LinkPathBuffer, 'PabT');
-                
-                Frame->Rax = NT_SUCCESS(Status) ? 0 : (ULONG_PTR)-17;  /* -EEXIST */
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+
+        case 87:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUnlinkat(-100, (PCSTR)Frame->Rdi, 0);
             break;
-        }
-        
-        case 90:  /* sys_chmod */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            int mode = (int)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_chmod(path=0x%p, mode=0%o)\n", path, mode);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                Status = TmfsSetMode(TargetDentry->Inode, (ULONG)mode);
-                TmfsDereferenceDentry(TargetDentry);
-                
-                Frame->Rax = NT_SUCCESS(Status) ? 0 : (ULONG_PTR)-5;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+
+        case 88:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSymlinkat((PCSTR)Frame->Rdi, -100, (PCSTR)Frame->Rsi);
             break;
-        }
-        
+
+        case 90:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
         case 91:  /* sys_fchmod */
         {
             int fd = (int)Frame->Rdi;
@@ -2622,6 +2274,7 @@ TmAbiLinuxSyscallDispatch(
                 NTSTATUS status = TmfsSetMode(file->Inode, (ULONG)mode);
                 if (NT_SUCCESS(status))
                 {
+                    TmLinuxNotifyDentry(file->Dentry, TM_IN_ATTRIB);
                     Frame->Rax = 0;
                 }
                 else
@@ -2636,86 +2289,10 @@ TmAbiLinuxSyscallDispatch(
             break;
         }
         
-        case 92:  /* sys_chown */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            ULONG uid = (ULONG)Frame->Rsi;
-            ULONG gid = (ULONG)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_chown(path=0x%p, uid=%lu, gid=%lu)\n", path, uid, gid);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                Status = TmfsSetOwner(TargetDentry->Inode, uid, gid);
-                TmfsDereferenceDentry(TargetDentry);
-                
-                Frame->Rax = NT_SUCCESS(Status) ? 0 : (ULONG_PTR)-5;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+        case 92:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchownat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi, (ULONG)Frame->Rdx, 0);
             break;
-        }
-        
+
         case 93:  /* sys_fchown */
         {
             int fd = (int)Frame->Rdi;
@@ -2736,6 +2313,7 @@ TmAbiLinuxSyscallDispatch(
                 NTSTATUS status = TmfsSetOwner(file->Inode, uid, gid);
                 if (NT_SUCCESS(status))
                 {
+                    TmLinuxNotifyDentry(file->Dentry, TM_IN_ATTRIB);
                     Frame->Rax = 0;
                 }
                 else
@@ -2750,68 +2328,15 @@ TmAbiLinuxSyscallDispatch(
             break;
         }
         
-        case 137:  /* sys_statfs */
+        case 137:
         {
-            PUNICODE_STRING path = (PUNICODE_STRING)Frame->Rdi;
-            PVOID buf = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_statfs(path=0x%p, buf=0x%p)\n", path, buf);
-            
-            /* Return minimal statfs structure */
-            __try
-            {
-                ProbeForWrite(buf, 120, 8);
-                RtlZeroMemory(buf, 120);
-                /* Set some reasonable values */
-                ((PULONG)buf)[0] = 0x01021994;  /* f_type = TMPFS_MAGIC */
-                ((PULONG)buf)[1] = 4096;        /* f_bsize */
-                ((PULONG)buf)[2] = 1024 * 1024; /* f_blocks */
-                ((PULONG)buf)[3] = 512 * 1024;  /* f_bfree */
-                ((PULONG)buf)[4] = 512 * 1024;  /* f_bavail */
-                ((PULONG)buf)[5] = 10000;       /* f_files */
-                ((PULONG)buf)[6] = 5000;        /* f_ffree */
-                Frame->Rax = 0;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysStatfs((PCSTR)Frame->Rdi, (PVOID)Frame->Rsi);
             break;
         }
-        
-        case 138:  /* sys_fstatfs */
+
+        case 138:
         {
-            int fd = (int)Frame->Rdi;
-            PVOID buf = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_fstatfs(fd=%d, buf=0x%p)\n", fd, buf);
-            
-            PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
-            if (file == NULL)
-            {
-                Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
-                break;
-            }
-            
-            /* Return minimal statfs structure */
-            __try
-            {
-                ProbeForWrite(buf, 120, 8);
-                RtlZeroMemory(buf, 120);
-                /* Set some reasonable values */
-                ((PULONG)buf)[0] = 0x01021994;  /* f_type = TMPFS_MAGIC */
-                ((PULONG)buf)[1] = 4096;        /* f_bsize */
-                ((PULONG)buf)[2] = 1024 * 1024; /* f_blocks */
-                ((PULONG)buf)[3] = 512 * 1024;  /* f_bfree */
-                ((PULONG)buf)[4] = 512 * 1024;  /* f_bavail */
-                ((PULONG)buf)[5] = 10000;       /* f_files */
-                ((PULONG)buf)[6] = 5000;        /* f_ffree */
-                Frame->Rax = 0;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFstatfs((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
             break;
         }
         
@@ -2958,7 +2483,7 @@ TmAbiLinuxSyscallDispatch(
                 }
                 
                 PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
+                Status = TmLinuxLookupFromCwd(Superblock->Root, &UnicodePath, &TargetDentry);
                 
                 RtlFreeUnicodeString(&UnicodePath);
                 ExFreePoolWithTag(PathBuffer, 'PabT');
@@ -3007,98 +2532,28 @@ TmAbiLinuxSyscallDispatch(
         
         case 89:  /* sys_readlink */
         {
-            PVOID path = (PVOID)Frame->Rdi;
-            PVOID buf = (PVOID)Frame->Rsi;
-            SIZE_T bufsiz = (SIZE_T)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_readlink(path=0x%p, buf=0x%p, bufsiz=%llu)\n", path, buf, bufsiz);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                ProbeForWrite(buf, bufsiz, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;
-                    break;
-                }
-                
-                if (TargetDentry->Inode->FileType != TMFS_FILE_SYMLINK)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
-                    break;
-                }
-                
-                if (TargetDentry->Inode->Data == NULL || TargetDentry->Inode->Size == 0)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                    break;
-                }
-                
-                SIZE_T CopySize = (bufsiz < TargetDentry->Inode->Size) ? bufsiz : TargetDentry->Inode->Size;
-                RtlCopyMemory(buf, TargetDentry->Inode->Data, CopySize);
-                
-                TmfsDereferenceDentry(TargetDentry);
-                
-                Frame->Rax = (LONG_PTR)CopySize;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;
-            }
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysReadlinkat(-100, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                          (SIZE_T)Frame->Rdx));
+            break;
+        }
+
+        case 267:  /* sys_readlinkat */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysReadlinkat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi,
+                                                          (PVOID)Frame->Rdx, (SIZE_T)Frame->R10));
+            break;
+        }
+
+        case 280:  /* sys_utimensat */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysUtimensat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi,
+                                                         (PVOID)Frame->Rdx, (ULONG)Frame->R10));
+            break;
+        }
+
+        case 99:  /* sys_sysinfo */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysSysinfo((PVOID)Frame->Rdi));
             break;
         }
         
@@ -3108,12 +2563,6 @@ TmAbiLinuxSyscallDispatch(
         case 108:  /* sys_getegid */
         {
             Frame->Rax = 0;  /* root */
-            break;
-        }
-        
-        case 110:  /* sys_getppid */
-        {
-            Frame->Rax = (ULONG_PTR)Process->InheritedFromUniqueProcessId;
             break;
         }
         
@@ -3181,16 +2630,25 @@ TmAbiLinuxSyscallDispatch(
             break;
         }
         
+        case 2:  /* sys_open */
+        case 85:  /* sys_creat */
         case 257:  /* sys_openat */
         {
-            int dfd = (int)Frame->Rdi;
-            PVOID filename = (PVOID)Frame->Rsi;
-            int flags = (int)Frame->Rdx;
-            int mode = (int)Frame->R10;
+            BOOLEAN IsOpen = (SyscallNum == 2 || SyscallNum == 85);
+            int dfd = IsOpen ? -100 : (int)Frame->Rdi;
+            PVOID filename = (PVOID)(IsOpen ? Frame->Rdi : Frame->Rsi);
+            int flags = (SyscallNum == 85) ? 01101 : (int)(IsOpen ? Frame->Rsi : Frame->Rdx);
+            int mode = (SyscallNum == 85) ? (int)Frame->Rsi : (int)(IsOpen ? Frame->Rdx : Frame->R10);
             
             DPRINT1("TMABI LINUX: sys_openat(dfd=%d, filename=0x%p, flags=%d, mode=%d)\n",
                     dfd, filename, flags, mode);
             
+            if (flags & 020000000)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxOpenTmpfile(dfd, (PCSTR)filename, (ULONG)flags, (ULONG)mode);
+                break;
+            }
+
             __try
             {
                 /* Read the filename from user space */
@@ -3223,6 +2681,54 @@ TmAbiLinuxSyscallDispatch(
                 PathBuffer[PathLen] = '\0';
                 
                 DPRINT1("TMABI LINUX: Opening path '%s'\n", PathBuffer);
+
+                /* /dev/pts/N of a terminal (not a TMFS pty) */
+                if (strncmp(PathBuffer, "/dev/pts/", 9) == 0 && PathBuffer[9] >= '0' &&
+                    PathBuffer[9] <= '9')
+                {
+                    ULONG Index = 0;
+                    PCHAR Digit = PathBuffer + 9;
+
+                    while (*Digit >= '0' && *Digit <= '9' && Index < 100000)
+                    {
+                        Index = Index * 10 + (ULONG)(*Digit++ - '0');
+                    }
+                    if (*Digit == '\0')
+                    {
+                        LONG_PTR TtyFd = TmLinuxTtyOpenIndex(Index, (ULONG)flags);
+
+                        if (TtyFd != -6)
+                        {
+                            ExFreePoolWithTag(PathBuffer, 'PabT');
+                            Frame->Rax = (ULONG_PTR)TtyFd;
+                            break;
+                        }
+                    }
+                }
+
+                {
+                    LONG_PTR FdResult;
+
+                    if (TmLinuxOpenFdPath(PathBuffer, (ULONG)flags, &FdResult))
+                    {
+                        ExFreePoolWithTag(PathBuffer, 'PabT');
+                        Frame->Rax = (ULONG_PTR)FdResult;
+                        break;
+                    }
+                }
+
+                /* /dev/tty is the caller's own controlling terminal */
+                if (strcmp(PathBuffer, "/dev/tty") == 0)
+                {
+                    LONG_PTR TtyFd = TmLinuxTtyOpenControlling((ULONG)flags);
+
+                    if (TtyFd != -6 /* -ENXIO: none, use the console node */)
+                    {
+                        ExFreePoolWithTag(PathBuffer, 'PabT');
+                        Frame->Rax = (ULONG_PTR)TtyFd;
+                        break;
+                    }
+                }
                 
                 /* Get TMFS superblock and root */
                 PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
@@ -3247,10 +2753,25 @@ TmAbiLinuxSyscallDispatch(
                 }
                 
                 PTMFS_DENTRY TargetDentry;
-                Status = TmfsLookupPath(Superblock->Root, &UnicodePath, &TargetDentry);
+                PTMFS_FILE OpenedFile = NULL;
+                if (dfd == -100 || PathBuffer[0] == '/' || PathBuffer[0] == '\0')
+                {
+                    Status = TmLinuxLookupFromCwd(Superblock->Root, &UnicodePath, &TargetDentry);
+                }
+                else
+                {
+                    /* Relative to an open directory (openat with a real dirfd) */
+                    Status = TmLinuxLookupAt(dfd, PathBuffer, 0, &TargetDentry);
+                    if (Status == STATUS_INVALID_HANDLE || Status == STATUS_NOT_A_DIRECTORY)
+                    {
+                        RtlFreeUnicodeString(&UnicodePath);
+                        ExFreePoolWithTag(PathBuffer, 'PabT');
+                        Frame->Rax = (ULONG_PTR)TmLinuxErrno(Status);
+                        break;
+                    }
+                }
                 
                 RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
                 
                 if (!NT_SUCCESS(Status))
                 {
@@ -3287,40 +2808,38 @@ TmAbiLinuxSyscallDispatch(
                             RtlCopyMemory(DirPath, PathBuffer, DirPathLen);
                             DirPath[DirPathLen] = '\0';
                             
-                            /* Resolve parent directory */
-                            ANSI_STRING AnsiDirPath;
-                            UNICODE_STRING UnicodeDirPath;
-                            RtlInitAnsiString(&AnsiDirPath, DirPath);
-                            Status = RtlAnsiStringToUnicodeString(&UnicodeDirPath, &AnsiDirPath, TRUE);
-                            
-                            if (NT_SUCCESS(Status))
-                            {
-                                Status = TmfsLookupPath(Superblock->Root, &UnicodeDirPath, &ParentDentry);
-                                RtlFreeUnicodeString(&UnicodeDirPath);
-                            }
-                            
+                            Status = TmLinuxLookupAt(dfd, DirPath, 0, &ParentDentry);
                             ExFreePoolWithTag(DirPath, 'DpaT');
-                            
-                            if (!NT_SUCCESS(Status))
-                            {
-                                ExFreePoolWithTag(PathBuffer, 'PabT');
-                                Frame->Rax = (ULONG_PTR)-2;  /* -ENOENT */
-                                break;
-                            }
-                            
                             FileName = LastSlash + 1;
                         }
                         else
                         {
-                            /* File in root directory */
-                            ParentDentry = Superblock->Root;
-                            TmfsReferenceDentry(ParentDentry);
+                            Status = TmLinuxLookupAt(dfd, "", 0x1000, &ParentDentry);
                             FileName = PathBuffer;
+                        }
+                        if (NT_SUCCESS(Status) && ParentDentry->Inode->FileType != TMFS_FILE_DIRECTORY)
+                        {
+                            TmfsDereferenceDentry(ParentDentry);
+                            Status = STATUS_NOT_A_DIRECTORY;
+                        }
+                        if (!NT_SUCCESS(Status))
+                        {
+                            ExFreePoolWithTag(PathBuffer, 'PabT');
+                            Frame->Rax = (ULONG_PTR)((Status == STATUS_INVALID_HANDLE) ? -9 :
+                                                     (Status == STATUS_NOT_A_DIRECTORY) ? -20 : -2);
+                            break;
                         }
                         
                         /* Create the file */
                         PTMFS_DENTRY NewDentry;
-                        Status = TmfsCreateFile(ParentDentry, FileName, (ULONG)strlen(FileName), (ULONG)mode, &NewDentry);
+                        Status = TmfsCreateFile(ParentDentry, FileName, (ULONG)strlen(FileName),
+                                                (ULONG)mode & 07777 & ~(LinuxData != NULL ? LinuxData->Umask : 0),
+                                                &NewDentry);
+                        if (NT_SUCCESS(Status))
+                        {
+                            TmLinuxNotifyEntry(ParentDentry, FileName, (ULONG)strlen(FileName), TM_IN_CREATE, 0,
+                                               FALSE);
+                        }
                         
                         TmfsDereferenceDentry(ParentDentry);
                         ExFreePoolWithTag(PathBuffer, 'PabT');
@@ -3352,7 +2871,22 @@ TmAbiLinuxSyscallDispatch(
                 else
                 {
                     ExFreePoolWithTag(PathBuffer, 'PabT');
+
+                    if ((flags & 0x40) && (flags & 0x80))   /* O_CREAT | O_EXCL */
+                    {
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)-17;  /* -EEXIST */
+                        break;
+                    }
                     
+                    /* A socket file cannot be opened, only connected to (open(2): ENXIO) */
+                    if (TargetDentry->Inode->FileType == TMFS_FILE_SOCKET)
+                    {
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)-6;  /* -ENXIO */
+                        break;
+                    }
+
                     /* Open the existing file */
                     if (TargetDentry->Inode->FileType == TMFS_FILE_DIRECTORY)
                     {
@@ -3369,6 +2903,19 @@ TmAbiLinuxSyscallDispatch(
                         Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
                         break;
                     }
+                    if ((flags & 01000) &&     /* O_TRUNC, whatever the access mode, as Linux does */
+                        TargetDentry->Inode->FileType == TMFS_FILE_REGULAR && TargetDentry->Inode->DevType == 0)
+                    {
+                        Status = (TargetDentry->Inode->Size != 0) ? TmfsTruncateFile(OpenedFile, 0) : STATUS_SUCCESS;
+                        if (!NT_SUCCESS(Status))
+                        {
+                            TmfsCloseFile(OpenedFile);
+                            TmfsDereferenceDentry(TargetDentry);
+                            Frame->Rax = (ULONG_PTR)TmLinuxErrno(Status);
+                            break;
+                        }
+                        TmLinuxNotifyDentry(TargetDentry, TM_IN_MODIFY);
+                    }
                 }
                 
                 /* Allocate file descriptor */
@@ -3382,7 +2929,17 @@ TmAbiLinuxSyscallDispatch(
                     break;
                 }
                 
-                DPRINT1("TMABI LINUX: Opened '%s' as fd %u\n", PathBuffer, Fd);
+                if (TargetDentry->NameLength == 2 && TargetDentry->Name[0] == 'f' && TargetDentry->Name[1] == 'd' &&
+                    TargetDentry->Inode->FileType == TMFS_FILE_DIRECTORY && TargetDentry->Parent != NULL &&
+                    TargetDentry->Parent->Parent != NULL && TargetDentry->Parent->Parent->Name != NULL &&
+                    strcmp(TargetDentry->Parent->Parent->Name, "proc") == 0 && TargetDentry->Parent->Name != NULL &&
+                    strtoul(TargetDentry->Parent->Name, NULL, 10) != 0)
+                {
+                    TmLinuxProcRefreshFds(UlongToHandle(strtoul(TargetDentry->Parent->Name, NULL, 10)));
+                }
+                TmLinuxNotifyDentry(TargetDentry, TM_IN_OPEN);
+                TmfsDereferenceDentry(TargetDentry);
+                DPRINT1("TMABI LINUX: openat returned fd %lu\n", Fd);
                 
                 Frame->Rax = (LONG_PTR)Fd;
             }
@@ -3393,26 +2950,23 @@ TmAbiLinuxSyscallDispatch(
             break;
         }
         
-        case 262:  /* sys_fstatat */
+        case 40:  /* sys_sendfile */
         {
-            int dfd = (int)Frame->Rdi;
-            PUNICODE_STRING filename = (PUNICODE_STRING)Frame->Rsi;
-            PVOID statbuf = (PVOID)Frame->Rdx;
-            int flags = (int)Frame->R10;
-            
-            DPRINT1("TMABI LINUX: sys_fstatat(dfd=%d, filename=0x%p, statbuf=0x%p, flags=%d)\n",
-                    dfd, filename, statbuf, flags);
-            
-            __try
-            {
-                ProbeForWrite(statbuf, 144, 8);
-                RtlZeroMemory(statbuf, 144);
-                Frame->Rax = 0;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSendfile((LONG)Frame->Rdi, (LONG)Frame->Rsi, (PLONG64)Frame->Rdx,
+                                                       (SIZE_T)Frame->R10);
+            break;
+        }
+
+        case 332:  /* sys_statx */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysStatx((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                    (ULONG)Frame->R10, (PVOID)Frame->R8);
+            break;
+        }
+
+        case 262:  /* sys_newfstatat */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysFstatat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (PVOID)Frame->Rdx, (ULONG)Frame->R10));
             break;
         }
         
@@ -3423,16 +2977,89 @@ TmAbiLinuxSyscallDispatch(
             PVOID oldact = (PVOID)Frame->Rdx;
             SIZE_T sigsetsize = (SIZE_T)Frame->R10;
             
-            DPRINT1("TMABI LINUX: sys_rt_sigaction(sig=%d, act=0x%p, oldact=0x%p)\n", 
-                    sig, act, oldact);
+            DPRINT1("TMABI LINUX: sys_rt_sigaction(sig=%d, act=0x%p, oldact=0x%p, sigsetsize=%llu)\n", 
+                    sig, act, oldact, sigsetsize);
             
-            /* Stub: return success for now */
-            if (oldact != NULL)
+            if (sig < 1 || sig > 64 || ((sig == 9 || sig == 19) && act != NULL))
+            {
+                Frame->Rax = (ULONG_PTR)-22;
+                break;
+            }
+            if (sigsetsize != 8)
+            {
+                Frame->Rax = (ULONG_PTR)-22;
+                break;
+            }
+            if (LinuxData == NULL)
+            {
+                Frame->Rax = (ULONG_PTR)-22;
+                break;
+            }
+
+            {
+                ULONG64 NewAct[4] = {0};
+                ULONG64 OldAct[4];
+
+                OldAct[0] = (ULONG64)LinuxData->SignalHandlers[sig];
+                OldAct[1] = LinuxData->SignalFlags[sig];
+                OldAct[2] = (ULONG64)LinuxData->SignalRestorers[sig];
+                OldAct[3] = LinuxData->SignalActMasks[sig];
+
+                __try
+                {
+                    if (act != NULL)
+                    {
+                        ProbeForRead(act, sizeof(NewAct), 1);
+                        RtlCopyMemory(NewAct, act, sizeof(NewAct));
+                    }
+                    if (oldact != NULL)
+                    {
+                        ProbeForWrite(oldact, sizeof(OldAct), 1);
+                        RtlCopyMemory(oldact, OldAct, sizeof(OldAct));
+                    }
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Frame->Rax = (ULONG_PTR)-14;
+                    break;
+                }
+
+                if (act != NULL)
+                {
+                    LinuxData->SignalHandlers[sig] = (PVOID)NewAct[0];
+                    LinuxData->SignalFlags[sig] = NewAct[1];
+                    LinuxData->SignalRestorers[sig] = (PVOID)NewAct[2];
+                    LinuxData->SignalActMasks[sig] = NewAct[3] & ~((1ULL << 8) | (1ULL << 18));
+                    DPRINT1("TMABI LINUX: Set signal %d handler to 0x%p, flags=0x%llx\n",
+                            sig, (PVOID)NewAct[0], NewAct[1]);
+                }
+            }
+
+            Frame->Rax = 0;
+            break;
+        }
+        
+        case 14:  /* sys_rt_sigprocmask: the calling thread's mask */
+        {
+            int how = (int)Frame->Rdi;
+            PVOID set = (PVOID)Frame->Rsi;
+            PVOID oldset = (PVOID)Frame->Rdx;
+            SIZE_T sigsetsize = (SIZE_T)Frame->R10;
+            PTM_LINUX_THREAD_DATA ThreadData = TmLinuxCurrentThreadData();
+            ULONG64 NewMask = 0, OldMask;
+
+            if (ThreadData == NULL || sigsetsize != sizeof(ULONG64) ||
+                (set != NULL && (how < 0 || how > 2)))
+            {
+                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+                break;
+            }
+            if (set != NULL)
             {
                 __try
                 {
-                    ProbeForWrite(oldact, sigsetsize, 1);
-                    RtlZeroMemory(oldact, sigsetsize);
+                    ProbeForRead(set, sizeof(ULONG64), 1);
+                    NewMask = *(ULONG64 UNALIGNED *)set;
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
                 {
@@ -3440,33 +3067,29 @@ TmAbiLinuxSyscallDispatch(
                     break;
                 }
             }
-            Frame->Rax = 0;
-            break;
-        }
-        
-        case 14:  /* sys_rt_sigprocmask */
-        {
-            int how = (int)Frame->Rdi;
-            PVOID set = (PVOID)Frame->Rsi;
-            PVOID oldset = (PVOID)Frame->Rdx;
-            SIZE_T sigsetsize = (SIZE_T)Frame->R10;
-            
-            DPRINT1("TMABI LINUX: sys_rt_sigprocmask(how=%d, set=0x%p, oldset=0x%p)\n", 
-                    how, set, oldset);
-            
-            /* Stub: return success */
+            OldMask = ThreadData->SignalMask;
             if (oldset != NULL)
             {
                 __try
                 {
-                    ProbeForWrite(oldset, sigsetsize, 1);
-                    RtlZeroMemory(oldset, sigsetsize);
+                    ProbeForWrite(oldset, sizeof(ULONG64), 1);
+                    *(ULONG64 UNALIGNED *)oldset = OldMask;
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
                 {
                     Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
                     break;
                 }
+            }
+            if (set != NULL)
+            {
+                /* SIG_BLOCK = 0, SIG_UNBLOCK = 1, SIG_SETMASK = 2; SIGKILL
+                 * and SIGSTOP cannot be blocked */
+                if (how == 0)
+                    NewMask = OldMask | NewMask;
+                else if (how == 1)
+                    NewMask = OldMask & ~NewMask;
+                ThreadData->SignalMask = NewMask & ~((1ULL << (9 - 1)) | (1ULL << (19 - 1)));
             }
             Frame->Rax = 0;
             break;
@@ -3474,9 +3097,7 @@ TmAbiLinuxSyscallDispatch(
         
         case 15:  /* sys_rt_sigreturn */
         {
-            DPRINT1("TMABI LINUX: sys_rt_sigreturn()\n");
-            /* Stub: should restore signal context */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRtSigreturn(Frame);
             break;
         }
         
@@ -3568,7 +3189,8 @@ TmAbiLinuxSyscallDispatch(
             if (SyscallNum == 32)
             {
                 ULONG allocatedFd;
-                NTSTATUS status = TmfsAllocateFd(oldFile, oldFile->Flags, &allocatedFd);
+                /* The new descriptor never inherits FD_CLOEXEC */
+                NTSTATUS status = TmfsAllocateFd(oldFile, 0, &allocatedFd);
                 
                 if (NT_SUCCESS(status))
                 {
@@ -3591,11 +3213,11 @@ TmAbiLinuxSyscallDispatch(
                     break;
                 }
                 
-                /* If oldfd == newfd, just return newfd (no-op in Linux) */
+                /* dup2(fd, fd) returns fd; dup3(fd, fd) is EINVAL */
                 if (oldfd == newfd)
                 {
                     InterlockedDecrement(&oldFile->RefCount);
-                    Frame->Rax = (LONG_PTR)newfd;
+                    Frame->Rax = (SyscallNum == 292) ? (ULONG_PTR)-22 : (LONG_PTR)newfd;
                     break;
                 }
                 
@@ -3603,17 +3225,13 @@ TmAbiLinuxSyscallDispatch(
                 PTMFS_FILE existingFile = TmfsGetFileFromFd((ULONG)newfd);
                 if (existingFile != NULL)
                 {
-                    /* Handle pipe close if needed */
-                    if (existingFile->IsPipeReadEnd || existingFile->IsPipeWriteEnd)
-                    {
-                        TmfsClosePipeEnd(existingFile);
-                    }
+                    /* Last reference closes it (pipe ends included) */
                     TmfsFreeFd((ULONG)newfd);
                 }
                 
                 /* Allocate the specific file descriptor */
                 ULONG allocatedFd;
-                NTSTATUS status = TmfsAllocateFdAt(oldFile, oldFile->Flags, (ULONG)newfd, &allocatedFd);
+                NTSTATUS status = TmfsAllocateFdAt(oldFile, (ULONG)flags, (ULONG)newfd, &allocatedFd);
                 
                 if (NT_SUCCESS(status))
                 {
@@ -3631,297 +3249,65 @@ TmAbiLinuxSyscallDispatch(
         
         case 56:  /* sys_clone */
         {
-            ULONG flags = (ULONG)Frame->Rdi;
-            PVOID child_stack = (PVOID)Frame->Rsi;
-            PVOID parent_tid = (PVOID)Frame->Rdx;
-            PVOID child_tid = (PVOID)Frame->R10;
-            PVOID tls = (PVOID)Frame->R8;
-            
-            DPRINT1("TMABI LINUX: sys_clone(flags=0x%lx, stack=0x%p)\n", flags, child_stack);
-            
-            HANDLE ChildHandle;
-            CLIENT_ID ChildClientId;
-            NTSTATUS Status = TmLinuxClone(flags, child_stack, parent_tid, child_tid, tls, &ChildHandle, &ChildClientId);
-            
-            if (NT_SUCCESS(Status))
-            {
-                /* Close the handle, we just need the PID */
-                ZwClose(ChildHandle);
-                /* Return child PID to parent */
-                Frame->Rax = (ULONG_PTR)ChildClientId.UniqueProcess;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysClone(Frame);
             break;
         }
-        
+
         case 57:  /* sys_fork */
         {
-            DPRINT1("TMABI LINUX: sys_fork()\n");
-            
-            HANDLE ChildHandle;
-            CLIENT_ID ChildClientId;
-            NTSTATUS Status = TmLinuxFork(&ChildHandle, &ChildClientId);
-            
-            if (NT_SUCCESS(Status))
-            {
-                /* Close the handle, we just need the PID */
-                ZwClose(ChildHandle);
-                /* Return child PID to parent */
-                Frame->Rax = (ULONG_PTR)ChildClientId.UniqueProcess;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFork(Frame, 0, 0, NULL, NULL);
             break;
         }
-        
-        case 58:  /* sys_vfork */
+
+        case 58:  /* sys_vfork: the parent sleeps until the child execs or exits */
         {
-            DPRINT1("TMABI LINUX: sys_vfork()\n");
-            
-            HANDLE ChildHandle;
-            CLIENT_ID ChildClientId;
-            NTSTATUS Status = TmLinuxVfork(&ChildHandle, &ChildClientId);
-            
-            if (NT_SUCCESS(Status))
-            {
-                /* Close the handle, we just need the PID */
-                ZwClose(ChildHandle);
-                /* Return child PID to parent */
-                Frame->Rax = (ULONG_PTR)ChildClientId.UniqueProcess;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFork(Frame, 0x00000100 | 0x00004000 /* CLONE_VM | CLONE_VFORK */,
+                                                   0, NULL, NULL);
             break;
         }
         
         case 59:  /* sys_execve */
         {
-            PVOID filename = (PVOID)Frame->Rdi;
-            PVOID argv = (PVOID)Frame->Rsi;
-            PVOID envp = (PVOID)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_execve(filename=0x%p, argv=0x%p, envp=0x%p)\n", 
-                    filename, argv, envp);
-            
-            __try
-            {
-                /* Read filename from user space */
-                ProbeForRead(filename, 1, 1);
-                
-                ULONG FilenameLen = 0;
-                while (FilenameLen < 4096)
-                {
-                    if (((PUCHAR)filename)[FilenameLen] == '\0')
-                        break;
-                    FilenameLen++;
-                }
-                
-                if (FilenameLen >= 4096 || FilenameLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;  /* -ENAMETOOLONG */
-                    break;
-                }
-                
-                PCHAR FilenameBuffer = ExAllocatePoolWithTag(NonPagedPool, FilenameLen + 1, 'fLmT');
-                if (FilenameBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-                    break;
-                }
-                
-                RtlCopyMemory(FilenameBuffer, filename, FilenameLen);
-                FilenameBuffer[FilenameLen] = '\0';
-                
-                UNICODE_STRING UnicodeFilename;
-                ANSI_STRING AnsiFilename;
-                RtlInitAnsiString(&AnsiFilename, FilenameBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodeFilename, &AnsiFilename, TRUE);
-                
-                if (NT_SUCCESS(Status))
-                {
-                    Status = TmLinuxExecve(&UnicodeFilename, argv, envp);
-                    RtlFreeUnicodeString(&UnicodeFilename);
-                }
-                
-                ExFreePoolWithTag(FilenameBuffer, 'fLmT');
-                
-                if (NT_SUCCESS(Status))
-                {
-                    /* execve doesn't return on success - thread continues at new entry point */
-                    Frame->Rax = 0;
-                }
-                else
-                {
-                    /* Return error code */
-                    Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT for now */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysExecve(Frame);
             break;
         }
         
         case 61:  /* sys_wait4 */
         {
-            LONG pid = (LONG)Frame->Rdi;
-            PLONG status = (PLONG)Frame->Rsi;
-            ULONG options = (ULONG)Frame->Rdx;
-            PVOID rusage = (PVOID)Frame->R10;
-            
-            DPRINT1("TMABI LINUX: sys_wait4(pid=%ld, options=0x%lx)\n", pid, options);
-            
-            LONG ChildPid = 0;
-            LONG ExitStatus = 0;
-            
-            __try
-            {
-                if (status != NULL)
-                {
-                    ProbeForWrite(status, sizeof(LONG), sizeof(LONG));
-                }
-                
-                NTSTATUS WaitStatus = TmLinuxWait4(pid, &ExitStatus, options, rusage, &ChildPid);
-                
-                if (NT_SUCCESS(WaitStatus))
-                {
-                    if (status != NULL && ExitStatus != 0)
-                    {
-                        *status = ExitStatus;
-                    }
-                    Frame->Rax = (ULONG_PTR)ChildPid;
-                }
-                else
-                {
-                    Frame->Rax = (ULONG_PTR)-10;  /* -ECHILD */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysWait4((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                    (ULONG)Frame->Rdx, (PVOID)Frame->R10);
             break;
         }
         
+        case 247:  /* sys_waitid */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysWaitid((LONG)Frame->Rdi, (LONG)Frame->Rsi,
+                                                     (PVOID)Frame->Rdx, (ULONG)Frame->R10,
+                                                     (PVOID)Frame->R8);
+            break;
+        }
+
         case 62:  /* sys_kill */
         {
-            LONG pid = (LONG)Frame->Rdi;
-            int sig = (int)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_kill(pid=%ld, sig=%d)\n", pid, sig);
-            
-            /* Stub: return success */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysKill((LONG)Frame->Rdi, (LONG)Frame->Rsi));
             break;
         }
         
         case 35:  /* sys_nanosleep */
         {
-            PVOID req = (PVOID)Frame->Rdi;
-            PVOID rem = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_nanosleep(req=0x%p, rem=0x%p)\n", req, rem);
-            
-            /* Stub: return immediately */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysNanosleep((PVOID)Frame->Rdi, (PVOID)Frame->Rsi));
             break;
         }
         
-        case 157:  /* sys_prctl */
+        case 230:  /* sys_clock_nanosleep */
         {
-            int option = (int)Frame->Rdi;
-            ULONG arg2 = (ULONG)Frame->Rsi;
-            ULONG arg3 = (ULONG)Frame->Rdx;
-            ULONG arg4 = (ULONG)Frame->R10;
-            ULONG arg5 = (ULONG)Frame->R8;
-            
-            DPRINT1("TMABI LINUX: sys_prctl(option=%d)\n", option);
-            
-            /* Stub: return success */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysClockNanosleep((ULONG)Frame->Rdi, (ULONG)Frame->Rsi, (PVOID)Frame->Rdx, (PVOID)Frame->R10));
             break;
         }
         
-        case 158:  /* sys_arch_prctl */
-        {
-            int code = (int)Frame->Rdi;
-            PVOID addr = (PVOID)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_arch_prctl(code=%d, addr=0x%p)\n", code, addr);
-            
-            /* Handle ARCH_SET_FS (0x1002) and ARCH_GET_FS (0x1003) */
-            /* These are used by glibc for TLS (Thread Local Storage) */
-            
-            if (LinuxData == NULL)
-            {
-                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
-                break;
-            }
-            
-            switch (code)
-            {
-                case 0x1002:  /* ARCH_SET_FS */
-                    /* Set FS base address for TLS */
-                    __try
-                    {
-                        ProbeForWrite(addr, sizeof(PVOID), 1);
-                        LinuxData->FsBase = *(PVOID*)addr;
-                        DPRINT1("TMABI LINUX: ARCH_SET_FS: FS base set to 0x%p\n", LinuxData->FsBase);
-                        Frame->Rax = 0;
-                    }
-                    __except (EXCEPTION_EXECUTE_HANDLER)
-                    {
-                        DPRINT1("TMABI LINUX: ARCH_SET_FS: Invalid address\n");
-                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-                    }
-                    break;
-                    
-                case 0x1003:  /* ARCH_GET_FS */
-                    /* Get FS base address */
-                    __try
-                    {
-                        ProbeForWrite(addr, sizeof(PVOID), 1);
-                        *(PVOID*)addr = LinuxData->FsBase;
-                        DPRINT1("TMABI LINUX: ARCH_GET_FS: FS base is 0x%p\n", LinuxData->FsBase);
-                        Frame->Rax = 0;
-                    }
-                    __except (EXCEPTION_EXECUTE_HANDLER)
-                    {
-                        DPRINT1("TMABI LINUX: ARCH_GET_FS: Invalid address\n");
-                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-                    }
-                    break;
-                    
-                case 0x1001:  /* ARCH_SET_GS */
-                case 0x1004:  /* ARCH_GET_GS */
-                    /* GS register support - less commonly used */
-                    /* For now, return success but don't actually implement */
-                    DPRINT1("TMABI LINUX: ARCH_SET_GS/ARCH_GET_GS not fully implemented\n");
-                    Frame->Rax = 0;
-                    break;
-                    
-                default:
-                    DPRINT1("TMABI LINUX: Unknown arch_prctl code: 0x%x\n", code);
-                    Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
-                    break;
-            }
+        case 157:
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPrctl((LONG)Frame->Rdi, Frame->Rsi, Frame->Rdx, Frame->R10, Frame->R8);
             break;
-        }
-        
-        case 186:  /* sys_gettid */
-        {
-            Frame->Rax = (ULONG_PTR)PsGetCurrentThreadId();
-            break;
-        }
         
         case 218:  /* sys_set_tid_address */
         {
@@ -3929,102 +3315,527 @@ TmAbiLinuxSyscallDispatch(
             
             DPRINT1("TMABI LINUX: sys_set_tid_address(tidptr=0x%p)\n", tidptr);
             
-            /* Return current TID */
-            Frame->Rax = (ULONG_PTR)PsGetCurrentThreadId();
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetTidAddress(tidptr);
             break;
         }
         
-        case 228:  /* sys_clock_gettime */
+        case 317:  /* sys_seccomp */
         {
-            int clockid = (int)Frame->Rdi;
-            PVOID tp = (PVOID)Frame->Rsi;
+            ULONG operation = (ULONG)Frame->Rdi;
+            ULONG flags = (ULONG)Frame->Rsi;
+            PVOID args = (PVOID)Frame->Rdx;
             
-            DPRINT1("TMABI LINUX: sys_clock_gettime(clockid=%d, tp=0x%p)\n", clockid, tp);
+            DPRINT1("TMABI LINUX: sys_seccomp(operation=%lu, flags=0x%lx)\n", operation, flags);
             
-            __try
+            NTSTATUS Status = TmLinuxSeccomp(operation, flags, args);
+            
+            if (NT_SUCCESS(Status))
             {
-                ProbeForWrite(tp, 16, 8);
-                
-                /* Get current time */
-                LARGE_INTEGER CurrentTime;
-                KeQuerySystemTime(&CurrentTime);
-                
-                /* Convert to timespec (seconds + nanoseconds) */
-                PLARGE_INTEGER timespec = (PLARGE_INTEGER)tp;
-                timespec->QuadPart = CurrentTime.QuadPart / 10000000ULL;  /* seconds */
-                ((PULONG)tp)[2] = (ULONG)((CurrentTime.QuadPart % 10000000ULL) * 100);  /* nanoseconds */
-                
                 Frame->Rax = 0;
             }
-            __except (EXCEPTION_EXECUTE_HANDLER)
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+            }
+            break;
+        }
+        
+        case 229:
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysClockGetres((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+        }
+        
+        case 7:  /* sys_poll */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysPoll((PVOID)Frame->Rdi, (ULONG64)Frame->Rsi, (LONG64)(LONG)Frame->Rdx));
+            break;
+        }
+        
+        case 271:  /* sys_ppoll */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysPpoll((PVOID)Frame->Rdi, (ULONG64)Frame->Rsi, (PVOID)Frame->Rdx, (PVOID)Frame->R10, (SIZE_T)Frame->R8));
+            break;
+        }
+        
+        case 213:  /* sys_epoll_create */
+        {
+            /* The size argument is ignored but must be positive (epoll_create(2)) */
+            Frame->Rax = ((LONG)Frame->Rdi <= 0) ? (ULONG_PTR)-22
+                                                 : (ULONG_PTR)TmLinuxSysEpollCreate1(0);
+            break;
+        }
+
+        case 291: /* sys_epoll_create1 */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysEpollCreate1((ULONG)Frame->Rdi);
+            break;
+        }
+
+        case 233:  /* sys_epoll_ctl */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysEpollCtl((LONG)Frame->Rdi, (LONG)Frame->Rsi,
+                                                       (LONG)Frame->Rdx, (PVOID)Frame->R10);
+            break;
+        }
+
+        case 232:  /* sys_epoll_wait */
+        case 281:  /* sys_epoll_pwait */
+        {
+            if (SyscallNum == 281 && Frame->R8 != 0)
+            {
+                DPRINT1("TMABI LINUX: epoll_pwait with a signal mask is not supported: -ENOSYS\n");
+                Frame->Rax = (ULONG_PTR)-38;
+                break;
+            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysEpollWait((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                        (LONG)Frame->Rdx, (LONG)Frame->R10);
+            break;
+        }
+
+        case 283:  /* sys_timerfd_create */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerfdCreate((LONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+        }
+
+        case 286:  /* sys_timerfd_settime */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerfdSettime((LONG)Frame->Rdi, (ULONG)Frame->Rsi,
+                                                             (PVOID)Frame->Rdx, (PVOID)Frame->R10);
+            break;
+        }
+
+        case 287:  /* sys_timerfd_gettime */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimerfdGettime((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+        }
+
+        case 282:  /* sys_signalfd */
+        case 289:  /* sys_signalfd4 */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSignalfd4((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                        (SIZE_T)Frame->Rdx,
+                                                        (SyscallNum == 289) ? (ULONG)Frame->R10 : 0);
+            break;
+        }
+
+        case 41:  /* sys_socket */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSocket((LONG)Frame->Rdi, (ULONG)Frame->Rsi,
+                                                     (LONG)Frame->Rdx);
+            break;
+        }
+
+        case 42:  /* sys_connect */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysConnect((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                      (ULONG)Frame->Rdx);
+            break;
+        }
+
+        case 43:  /* sys_accept */
+        case 288: /* sys_accept4 */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysAccept4((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                      (PVOID)Frame->Rdx,
+                                                      (SyscallNum == 288) ? (ULONG)Frame->R10 : 0);
+            break;
+        }
+
+        case 49:  /* sys_bind */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysBind((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                   (ULONG)Frame->Rdx);
+            break;
+        }
+
+        case 50:  /* sys_listen */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysListen((LONG)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+        }
+
+        case 44:  /* sys_sendto */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSendto((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                     (ULONG)Frame->R10, (PVOID)Frame->R8, (LONG)Frame->R9);
+            break;
+        }
+
+        case 45:  /* sys_recvfrom */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRecvfrom((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                       (ULONG)Frame->R10, (PVOID)Frame->R8, (PLONG)Frame->R9);
+            break;
+        }
+
+        case 46:  /* sys_sendmsg */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSendmsg((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+        }
+
+        case 47:  /* sys_recvmsg */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRecvmsg((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+        }
+
+        case 48:  /* sys_shutdown */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysShutdown((LONG)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+        }
+
+        case 51:  /* sys_getsockname */
+        case 52:  /* sys_getpeername */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetsockname((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                          SyscallNum == 52);
+            break;
+        }
+
+        case 53:  /* sys_socketpair */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSocketpair((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (LONG)Frame->Rdx,
+                                                         (PLONG)Frame->R10);
+            break;
+        }
+
+        case 54:  /* sys_setsockopt */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetsockopt((LONG)Frame->Rdi, (LONG)Frame->Rsi, (LONG)Frame->Rdx,
+                                                         (PVOID)Frame->R10, (LONG)Frame->R8);
+            break;
+        }
+
+        case 55:  /* sys_getsockopt */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetsockopt((LONG)Frame->Rdi, (LONG)Frame->Rsi, (LONG)Frame->Rdx,
+                                                         (PVOID)Frame->R10, (PLONG)Frame->R8);
+            break;
+        }
+
+        case 23:  /* sys_select */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSelect((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                     (PVOID)Frame->R10, (PVOID)Frame->R8, FALSE, NULL);
+            break;
+
+        case 270:  /* sys_pselect6 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSelect((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                     (PVOID)Frame->R10, (PVOID)Frame->R8, TRUE, (PVOID)Frame->R9);
+            break;
+
+        case 98:  /* sys_getrusage */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetrusage((LONG)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+
+        case 100:  /* sys_times */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTimes((PVOID)Frame->Rdi);
+            break;
+
+        case 436:  /* sys_close_range */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysCloseRange((ULONG)Frame->Rdi, (ULONG)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 295:  /* sys_preadv */
+        case 296:  /* sys_pwritev */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPreadvPwritev((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (LONG)Frame->Rdx,
+                                                            (LONG64)Frame->R10, 0, SyscallNum == 296, FALSE);
+            break;
+
+        case 327:  /* sys_preadv2 */
+        case 328:  /* sys_pwritev2 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPreadvPwritev((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (LONG)Frame->Rdx,
+                                                            (LONG64)Frame->R10, (ULONG)Frame->R9,
+                                                            SyscallNum == 328, TRUE);
+            break;
+
+        case 285:  /* sys_fallocate */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFallocate((LONG)Frame->Rdi, (ULONG)Frame->Rsi, (LONG64)Frame->Rdx,
+                                                        (LONG64)Frame->R10);
+            break;
+
+        case 132:  /* sys_utime */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUtimes(-100, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi, TRUE);
+            break;
+
+        case 235:  /* sys_utimes */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUtimes(-100, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi, FALSE);
+            break;
+
+        case 261:  /* sys_futimesat */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUtimes((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (PVOID)Frame->Rdx, FALSE);
+            break;
+
+        case 34:  /* sys_pause */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPause();
+            break;
+
+        case 135:  /* sys_personality */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPersonality((ULONG)Frame->Rdi);
+            break;
+
+        case 105:  /* sys_setuid */
+        case 106:  /* sys_setgid */
+        case 113:  /* sys_setreuid */
+        case 114:  /* sys_setregid */
+        case 117:  /* sys_setresuid */
+        case 119:  /* sys_setresgid */
+        case 122:  /* sys_setfsuid */
+        case 123:  /* sys_setfsgid */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetIds(SyscallNum, (ULONG)Frame->Rdi, (ULONG)Frame->Rsi,
+                                                     (ULONG)Frame->Rdx);
+            break;
+
+        case 115:  /* sys_getgroups */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetgroups((LONG)Frame->Rdi, (PULONG)Frame->Rsi);
+            break;
+
+        case 116:  /* sys_setgroups */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetgroups((LONG)Frame->Rdi, (PULONG)Frame->Rsi);
+            break;
+
+        case 140:  /* sys_getpriority */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPriority((LONG)Frame->Rdi, (LONG)Frame->Rsi, 0, FALSE);
+            break;
+
+        case 141:  /* sys_setpriority */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPriority((LONG)Frame->Rdi, (LONG)Frame->Rsi, (LONG)Frame->Rdx, TRUE);
+            break;
+
+        case 142:  /* sys_sched_setparam */
+        case 143:  /* sys_sched_getparam */
+        case 145:  /* sys_sched_getscheduler */
+        case 146:  /* sys_sched_get_priority_max */
+        case 147:  /* sys_sched_get_priority_min */
+        case 148:  /* sys_sched_rr_get_interval */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSched(SyscallNum, (LONG)Frame->Rdi, 0, (PVOID)Frame->Rsi);
+            break;
+
+        case 144:  /* sys_sched_setscheduler */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSched(SyscallNum, (LONG)Frame->Rdi, (LONG)Frame->Rsi,
+                                                    (PVOID)Frame->Rdx);
+            break;
+
+        case 284:  /* sys_eventfd */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysEventfd2((ULONG)Frame->Rdi, 0);
+            break;
+
+        case 290:  /* sys_eventfd2 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysEventfd2((ULONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
+        case 202:  /* sys_futex */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFutex((PVOID)Frame->Rdi, (ULONG)Frame->Rsi,
+                                                    (ULONG)Frame->Rdx, (PVOID)Frame->R10,
+                                                    (PVOID)Frame->R8, (ULONG)Frame->R9);
+            break;
+        }
+
+        case 131:  /* sys_sigaltstack */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSigaltstack(Frame, (PVOID)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+        }
+
+        case 273:  /* sys_set_robust_list */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetRobustList((PVOID)Frame->Rdi, (SIZE_T)Frame->Rsi);
+            break;
+        }
+
+        case 274:  /* sys_get_robust_list */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetRobustList((LONG)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                            (PVOID)Frame->Rdx);
+            break;
+        }
+
+        case 435:  /* sys_clone3 */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysClone3(Frame);
+            break;
+        }
+
+        case 234:  /* sys_tgkill */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTgkill((LONG)Frame->Rdi, (LONG)Frame->Rsi,
+                                                     (LONG)Frame->Rdx);
+            break;
+        }
+
+        case 200:  /* sys_tkill */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysTgkill(0, (LONG)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+        }
+
+        case 318:  /* sys_getrandom */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetrandom((PVOID)Frame->Rdi, (SIZE_T)Frame->Rsi,
+                                                        (ULONG)Frame->Rdx);
+            break;
+        }
+        
+        case 272:  /* sys_unshare */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUnshare((ULONG)Frame->Rdi);
+            break;
+        }
+        
+        case 109:  /* sys_setpgid */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetpgid((LONG)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+        }
+
+        case 121:  /* sys_getpgid */
+        {
+            LONG pid = (LONG)Frame->Rdi;
+            LONG pgid;
+            
+            DPRINT1("TMABI LINUX: sys_getpgid(pid=%ld)\n", pid);
+            
+            NTSTATUS Status = TmLinuxGetpgid(pid, &pgid);
+            
+            if (NT_SUCCESS(Status))
+            {
+                Frame->Rax = (ULONG_PTR)pgid;
+            }
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-3;  /* -ESRCH */
+            }
+            break;
+        }
+        
+        case 112:  /* sys_setsid */
+        {
+            DPRINT1("TMABI LINUX: sys_setsid()\n");
+            
+            NTSTATUS Status = TmLinuxSetsid();
+            
+            if (NT_SUCCESS(Status))
+            {
+                Frame->Rax = (ULONG_PTR)Process->UniqueProcessId;
+            }
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-1;  /* -EPERM */
+            }
+            break;
+        }
+        
+        case 124:  /* sys_getsid */
+        {
+            LONG pid = (LONG)Frame->Rdi;
+            LONG sid;
+            
+            DPRINT1("TMABI LINUX: sys_getsid(pid=%ld)\n", pid);
+            
+            NTSTATUS Status = TmLinuxGetsid(pid, &sid);
+            
+            if (NT_SUCCESS(Status))
+            {
+                Frame->Rax = (ULONG_PTR)sid;
+            }
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-3;  /* -ESRCH */
+            }
+            break;
+        }
+        
+        case 97:  /* sys_getrlimit */
+        {
+            ULONG resource = (ULONG)Frame->Rdi;
+            PVOID rlimit = (PVOID)Frame->Rsi;
+            
+            DPRINT1("TMABI LINUX: sys_getrlimit(resource=%lu, rlimit=0x%p)\n", resource, rlimit);
+            
+            NTSTATUS Status = TmLinuxGetrlimit(resource, rlimit);
+            
+            if (NT_SUCCESS(Status))
+            {
+                Frame->Rax = 0;
+            }
+            else
             {
                 Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
             }
             break;
         }
         
-        case 230:  /* sys_clock_getres */
+        case 160:  /* sys_setrlimit */
         {
-            int clockid = (int)Frame->Rdi;
-            PVOID res = (PVOID)Frame->Rsi;
+            ULONG resource = (ULONG)Frame->Rdi;
+            PVOID rlimit = (PVOID)Frame->Rsi;
             
-            DPRINT1("TMABI LINUX: sys_clock_getres(clockid=%d, res=0x%p)\n", clockid, res);
+            DPRINT1("TMABI LINUX: sys_setrlimit(resource=%lu, rlimit=0x%p)\n", resource, rlimit);
             
-            if (res != NULL)
+            NTSTATUS Status = TmLinuxSetrlimit(resource, rlimit);
+            
+            if (NT_SUCCESS(Status))
             {
-                __try
-                {
-                    ProbeForWrite(res, 16, 8);
-                    /* Return 1 nanosecond resolution */
-                    RtlZeroMemory(res, 16);
-                    ((PULONG)res)[0] = 0;  /* seconds */
-                    ((PULONG)res)[2] = 1;  /* nanoseconds */
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-                    break;
-                }
+                Frame->Rax = 0;
             }
-            Frame->Rax = 0;
+            else
+            {
+                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
+            }
             break;
         }
         
-        case 25:  /* sys_fcntl64 */
-        case 72:  /* sys_fcntl */
+        case 127:  /* sys_rt_sigpending */
         {
-            int fd = (int)Frame->Rdi;
-            int cmd = (int)Frame->Rsi;
-            PVOID arg = (PVOID)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_fcntl(fd=%d, cmd=%d, arg=0x%p)\n", fd, cmd, arg);
-            
-            /* Stub: return success */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRtSigpending((PVOID)Frame->Rdi, (SIZE_T)Frame->Rsi);
             break;
         }
-        
-        case 7:  /* sys_poll */
-        case 270: /* sys_ppoll */
+
+        case 128:  /* sys_rt_sigtimedwait */
         {
-            DPRINT1("TMABI LINUX: sys_poll/ppoll()\n");
-            /* Stub: return 0 (no events) */
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRtSigtimedwait((PVOID)Frame->Rdi, (PVOID)Frame->Rsi,
+                                                             (PVOID)Frame->Rdx, (SIZE_T)Frame->R10);
             break;
         }
-        
-        case 232:  /* sys_epoll_create */
-        case 291: /* sys_epoll_create1 */
+
+        case 129:  /* sys_rt_sigqueueinfo */
         {
-            DPRINT1("TMABI LINUX: sys_epoll_create()\n");
-            /* Stub: return error */
-            Frame->Rax = (ULONG_PTR)-38;  /* -ENOSYS */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRtSigqueueinfo((LONG)Frame->Rdi, -1, (LONG)Frame->Rsi,
+                                                             (PVOID)Frame->Rdx);
             break;
         }
-        
+
+        case 297:  /* sys_rt_tgsigqueueinfo */
+        {
+            Frame->Rax = (ULONG_PTR)TmLinuxSysRtSigqueueinfo((LONG)Frame->Rdi, (LONG)Frame->Rsi,
+                                                             (LONG)Frame->Rdx, (PVOID)Frame->R10);
+            break;
+        }
+
+        case 130:  /* sys_rt_sigsuspend */
+        {
+            Frame->Rax = (ULONG_PTR)(TmLinuxSysRtSigsuspend((PVOID)Frame->Rdi, (SIZE_T)Frame->Rsi));
+            break;
+        }
+
         default:
         {
-            DPRINT1("TMABI LINUX: Unknown syscall %lu\n", SyscallNum);
+            /* Logged once per system call number per boot, with the process */
+            static LONG Logged[512 / 32];
+
+            if (SyscallNum >= 512 ||
+                !(InterlockedOr(&Logged[SyscallNum / 32], 1L << (SyscallNum % 32)) &
+                  (1L << (SyscallNum % 32))))
+            {
+                DPRINT1("TMABI LINUX: Unknown syscall %lu from pid %lu (%s): -ENOSYS\n",
+                        SyscallNum, (ULONG)(ULONG_PTR)Process->UniqueProcessId,
+                        LinuxData != NULL ? LinuxData->ExePath : "?");
+            }
             Frame->Rax = (ULONG_PTR)-38;  /* -ENOSYS */
             break;
         }
@@ -4068,9 +3879,9 @@ static const TM_ABI_PERSONALITY TmAbiLinuxPersonalityDescriptor =
     TmAbiLinuxProcessCreate,
     TmAbiLinuxProcessDestroy,
     TmAbiLinuxSyscallDispatch,
-    NULL,  /* DeliverException - not implemented yet */
     TmAbiLinuxBuildNamespace,
-    TM_ABI_FLAG_LINUX_LAYOUT
+    TM_ABI_FLAG_LINUX_LAYOUT,
+    TmLinuxThreadExit
 };
 
 /*

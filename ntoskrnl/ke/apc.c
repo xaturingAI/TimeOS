@@ -511,6 +511,33 @@ KiDeliverApc(IN KPROCESSOR_MODE DeliveryMode,
     }
 
 Quickie:
+#ifdef ENABLE_TM_LINUX_ABI
+    /* A Linux process asked to look at its pending signals before user code
+     * runs again (KeTmRequestUserReturn). Only KiInitiateUserApc passes an
+     * exception frame: then every user register is at hand. */
+    if ((DeliveryMode == UserMode) && (ExceptionFrame != NULL) && (TrapFrame != NULL))
+    {
+        PEPROCESS LinuxProcess = CONTAINING_RECORD(Thread->ApcState.Process, EPROCESS, Pcb);
+
+        if ((LinuxProcess->AbiPersonality != NULL) &&
+            (LinuxProcess->AbiPersonality->Id == TM_ABI_ID_LINUX))
+        {
+            KIRQL OldIrql;
+
+            KiAcquireApcLockRaiseToDpc(Thread, &ApcLock);
+            if (IsListEmpty(&Thread->ApcState.ApcListHead[UserMode]))
+            {
+                Thread->ApcState.UserApcPending = FALSE;
+            }
+            KiReleaseApcLock(&ApcLock);
+
+            KeLowerIrql(PASSIVE_LEVEL);
+            TmLinuxReturnToUser(ExceptionFrame, TrapFrame);
+            KeRaiseIrql(APC_LEVEL, &OldIrql);
+        }
+    }
+#endif
+
     /* Make sure we're still in the same process */
     if (Process != Thread->ApcState.Process)
     {
@@ -525,6 +552,27 @@ Quickie:
     /* Restore the trap frame */
     Thread->TrapFrame = OldTrapFrame;
 }
+
+#ifdef ENABLE_TM_LINUX_ABI
+/*
+ * Make the current thread go through KiInitiateUserApc, and so KiDeliverApc
+ * with an exception frame, before it next runs user code: every return to
+ * user mode checks UserApcPending. KiDeliverApc clears it again for a Linux
+ * process when no real user APC is queued. In an alertable user-mode wait
+ * it acts like a queued user APC (the wait ends with STATUS_USER_APC).
+ */
+VOID
+NTAPI
+KeTmRequestUserReturn(VOID)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    KLOCK_QUEUE_HANDLE ApcLock;
+
+    KiAcquireApcLockRaiseToDpc(Thread, &ApcLock);
+    Thread->ApcState.UserApcPending = TRUE;
+    KiReleaseApcLock(&ApcLock);
+}
+#endif
 
 FORCEINLINE
 VOID

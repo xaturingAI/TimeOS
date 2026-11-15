@@ -879,6 +879,10 @@ OFFSET(PrLdtSystemDescriptor, KPROCESS, LdtSystemDescriptor),
 OFFSET(PrLdtBaseAddress, KPROCESS, LdtBaseAddress),
 #if (NTDDI_VERSION >= NTDDI_WIN11_GE)
 OFFSET(PrInstrumentationCallback, KPROCESS, InstrumentationCallback),
+OFFSET(EpAbiFsBase, EPROCESS, AbiFsBase),
+OFFSET(EpAbiFsBaseValid, EPROCESS, AbiFsBaseValid),
+OFFSET(EtAbiFsBase, ETHREAD, AbiFsBase),
+OFFSET(EtAbiFsBaseValid, ETHREAD, AbiFsBaseValid),
 #endif
 #endif
 

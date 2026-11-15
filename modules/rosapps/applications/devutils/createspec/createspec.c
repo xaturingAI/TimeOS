@@ -21,7 +21,14 @@
 #define vsprintf_s(dst, size, format, ap) vsprintf(dst, format, ap)
 #define fopen_s(pfile, name, mode) ((*pfile = fopen(name, mode)), (*pfile != 0) ? 0 : -1)
 #define strcpy_s(dst, size, src) strncpy(dst, src, size)
-#define strcat_s(dst, size, src) strncat(dst, src, size)
+#define strcat_s(dst, size, src) strncat(dst, src, (size) - strlen(dst) - 1)
+
+BOOL WINAPI SymSrvIsStore(HANDLE hProcess, PCSTR SearchPath);
+
+/* ReactOS' dbghelp.h still carries the pre-SDK name for this option */
+#ifndef SYMOPT_ALLOW_ABSOLUTE_SYMBOLS
+#define SYMOPT_ALLOW_ABSOLUTE_SYMBOLS 0x00000800
+#endif
 
 #else
 #ifdef _MSC_VER

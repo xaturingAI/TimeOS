@@ -263,6 +263,41 @@ cmake_dependent_option(ENABLE_WOW64 "Whether to build the 32-bit WoW64 subsystem
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64" OFF)
 unset(_wow64_default)
 
+option(ENABLE_ABI_PERSONALITY
+       "Build the TimeOS ABI personality framework (per-process ABI selection)." ON)
+
+option(ENABLE_TMFS
+       "Build TMFS, the TimeOS in-memory filesystem and native Layout E namespace." ON)
+
+option(ENABLE_TM_LINUX_ABI
+       "Build the TimeOS Linux ABI personality (ELF loader and Linux system calls)." OFF)
+
+cmake_dependent_option(ENABLE_TM_LINUX_VDSO
+                       "Map the Linux vDSO (linux-vdso.so.1) into Linux programs." ON
+                       "ENABLE_TM_LINUX_ABI" OFF)
+
+# Dinit is the planned TimeOS init. It runs as a Linux-personality process.
+cmake_dependent_option(ENABLE_TM_DINIT
+                       "Build Dinit, put it in the boot image and seed /etc/dinit.d." OFF
+                       "ENABLE_TM_LINUX_ABI;ENABLE_TMFS;ARCH STREQUAL amd64" OFF)
+set(TM_INIT_MODE "COMPANION" CACHE STRING
+    "Who starts user mode at boot: NT (smss.exe only), COMPANION (smss.exe, then Dinit) or DINIT (Dinit first; it starts the NT session)")
+set_property(CACHE TM_INIT_MODE PROPERTY STRINGS NT COMPANION DINIT)
+set(TM_DINIT_PREBUILT_DIR "" CACHE PATH
+    "Directory with prebuilt static Linux x86-64 Dinit binaries (required on non-Linux hosts)")
+# busybox is not part of this tree. A builder who wants a shell and the usual
+# tools in the Linux root points this at a static x86-64 busybox binary.
+set(TM_BUSYBOX_BINARY "" CACHE FILEPATH
+    "Linux x86-64 busybox to put in the boot image as /bin/busybox (empty: none). Needs ENABLE_TM_DINIT. A dynamically linked one needs TM_MUSL_LOADER")
+# Packages built from source by LinuxBase/build.sh, as cpio "newc" archives;
+# the kernel unpacks each into the Linux root at boot.
+set(TM_LINUXBASE_ARCHIVES "" CACHE STRING
+    "LinuxBase package archives (.cpio, ;-separated) to unpack into the Linux root at boot (empty: none). Needs ENABLE_TM_DINIT")
+# musl's dynamic loader (musl's libc.so), so that dynamically linked musl
+# programs run from the image. LinuxBase/build-busybox-dynamic.sh gathers it.
+set(TM_MUSL_LOADER "" CACHE FILEPATH
+    "musl's dynamic loader (its libc.so) to put in the boot image as /lib/ld-musl-x86_64.so.1 (empty: none). Needs ENABLE_TM_DINIT")
+
 set(_validate_compat_default OFF)
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(_validate_compat_default ON)

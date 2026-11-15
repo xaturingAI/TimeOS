@@ -1337,6 +1337,284 @@ SectionPlaceholderView(void)
     WorldDestroy(&World);
 }
 
+static
+void
+SectionPlaceholderPageOffset(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    MI_MEMORY_INFORMATION Info;
+    PMI_SEGMENT Segment;
+    ULONG64 Place = 0;
+    ULONG64 Full = 0;
+    ULONG64 Base;
+    ULONG64 Size;
+    ULONG64 ViewSize;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 256, 1, 1000);
+    SpaceCreate(&World, 0, &A);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 0x10000, MI_PROT_READWRITE, NULL,
+                                     NULL, NULL, 0, &Segment)));
+
+    ViewSize = 0x10000;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Full, 0, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL, MI_PROT_READWRITE,
+                                 FALSE)));
+    for (i = 0; i < 16; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Full + i * PAGE_SIZE, 0x1000 + i)));
+
+    Size = 0x20000;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Place, &Size, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    Base = Place + 3 * PAGE_SIZE;
+    Size = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&A, &Base, &Size, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+
+    Base = Place + 3 * PAGE_SIZE;
+    ViewSize = 2 * PAGE_SIZE;
+    CHECK(MiMapViewEx(&A, Segment, &Base, 5 * PAGE_SIZE + 512, &ViewSize, MI_PROT_READWRITE,
+                      MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, MI_PROT_READWRITE, TRUE) == STATUS_INVALID_PARAMETER);
+    Base = 0;
+    ViewSize = 2 * PAGE_SIZE;
+    CHECK(MiMapViewEx(&A, Segment, &Base, 5 * PAGE_SIZE, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL,
+                      MI_PROT_READWRITE, TRUE) == STATUS_INVALID_PARAMETER);
+
+    Base = Place + 3 * PAGE_SIZE;
+    ViewSize = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Base, 5 * PAGE_SIZE, &ViewSize, MI_PROT_READWRITE,
+                                 MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, MI_PROT_READWRITE, TRUE)));
+    CHECK(Base == Place + 3 * PAGE_SIZE && ViewSize == 2 * PAGE_SIZE);
+    CHECK(UserRead64(&World, 0, Base, &Status) == 0x1005 && NT_SUCCESS(Status));
+    CHECK(UserRead64(&World, 0, Base + PAGE_SIZE, &Status) == 0x1006 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + PAGE_SIZE + 8, 0xABCD)));
+    CHECK(UserRead64(&World, 0, Full + 6 * PAGE_SIZE + 8, &Status) == 0xABCD && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+    CHECK(Info.Type == MI_MEM_MAPPED && Info.RegionSize == 2 * PAGE_SIZE);
+
+    CHECK(NT_SUCCESS(MiUnmapViewEx(&A, Base, TRUE)));
+    Base = Place;
+    Size = 0x20000;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&A, &Base, &Size, MI_MEM_RELEASE | MI_MEM_COALESCE_PLACEHOLDERS)));
+    Base = Place;
+    Size = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&A, &Base, &Size, MI_MEM_RELEASE)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Full)));
+    MiSegmentDereference(Segment);
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionPageFileExtendLive(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A, B;
+    PMI_SEGMENT Segment;
+    ULONG64 Old = 0, New = 0, ViewSize;
+    NTSTATUS Status;
+
+    WorldCreate(&World, 256, 2, 1000);
+    World.Machine.StrictTlb = TRUE;
+    SpaceCreate(&World, 0, &A);
+    SpaceCreate(&World, 1, &B);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 2 * PAGE_SIZE, MI_PROT_EXECUTE_READWRITE,
+                                     NULL, NULL, NULL, 0, &Segment)));
+    ViewSize = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Old, 0, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL,
+                                 MI_PROT_EXECUTE_READWRITE, FALSE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Old + PAGE_SIZE, 0x0FF1CE)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 2);
+
+    CHECK(NT_SUCCESS(MiSegmentExtend(Segment, 6 * PAGE_SIZE)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 6);
+    CHECK(UserRead64(&World, 0, Old + PAGE_SIZE, &Status) == 0x0FF1CE && NT_SUCCESS(Status));
+
+    ViewSize = 6 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&B, Segment, &New, 0, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL,
+                                 MI_PROT_EXECUTE_READWRITE, FALSE)));
+    CHECK(UserRead64(&World, 1, New + PAGE_SIZE, &Status) == 0x0FF1CE && NT_SUCCESS(Status));
+    CHECK(UserRead64(&World, 1, New + 5 * PAGE_SIZE, &Status) == 0 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 1, New + 8, 0xBEEF)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 1, New + 4 * PAGE_SIZE, 0x44)));
+    CHECK(UserRead64(&World, 0, Old + 8, &Status) == 0xBEEF && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Old + PAGE_SIZE, 0x1234)));
+    CHECK(UserRead64(&World, 1, New + PAGE_SIZE, &Status) == 0x1234 && NT_SUCCESS(Status));
+
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Old)));
+    CHECK(UserRead64(&World, 1, New + 4 * PAGE_SIZE, &Status) == 0x44 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(MiUnmapView(&B, New)));
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    SpaceDestroy(&World, 1, &B);
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionPlaceholderViewClone(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A, B;
+    MI_MEMORY_INFORMATION Info;
+    PMI_SEGMENT Segment, KeyA, KeyB;
+    ULONG64 Place = 0, Base, Size, ViewSize, OffsetA, OffsetB;
+    NTSTATUS Status;
+
+    WorldCreate(&World, 256, 2, 1000);
+    World.Machine.StrictTlb = TRUE;
+    SpaceCreate(&World, 0, &A);
+    SpaceCreate(&World, 1, &B);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 4 * PAGE_SIZE, MI_PROT_EXECUTE_READWRITE,
+                                     NULL, NULL, NULL, 0, &Segment)));
+
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Place, &Size, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    Base = Place + PAGE_SIZE;
+    Size = 4 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&A, &Base, &Size, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    Base = Place + PAGE_SIZE;
+    ViewSize = 4 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Base, 0, &ViewSize, MI_PROT_READWRITE, MI_MEM_REPLACE_PLACEHOLDER,
+                                 ~0ULL, MI_PROT_EXECUTE_READWRITE, TRUE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base, 0x5A)));
+
+    CHECK(NT_SUCCESS(MiCloneAddressSpace(&A, &B)));
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&B, Base, &Info)));
+    CHECK(Info.Type == MI_MEM_MAPPED && Info.RegionSize == 4 * PAGE_SIZE);
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&B, Place, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == PAGE_SIZE);
+    CHECK(UserRead64(&World, 1, Base, &Status) == 0x5A && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 1, Base + 2 * PAGE_SIZE, 0xC4)));
+    CHECK(UserRead64(&World, 0, Base + 2 * PAGE_SIZE, &Status) == 0xC4 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0xA8)));
+    CHECK(UserRead64(&World, 1, Base + 8, &Status) == 0xA8 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(MiQueryViewKey(&A, Base + PAGE_SIZE, &KeyA, &OffsetA)));
+    CHECK(NT_SUCCESS(MiQueryViewKey(&B, Base + PAGE_SIZE, &KeyB, &OffsetB)));
+    CHECK(KeyA == KeyB && OffsetA == OffsetB && OffsetA == PAGE_SIZE);
+    MiSegmentDereference(KeyA);
+    MiSegmentDereference(KeyB);
+
+    CHECK(NT_SUCCESS(MiUnmapViewEx(&B, Base, TRUE)));
+    Base = Place + PAGE_SIZE;
+    Size = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&B, &Base, &Size, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    Base = Place + PAGE_SIZE;
+    ViewSize = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&B, Segment, &Base, PAGE_SIZE, &ViewSize, MI_PROT_READONLY,
+                                 MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, MI_PROT_EXECUTE_READWRITE, TRUE)));
+    CHECK(UserRead64(&World, 1, Base, &Status) == 0 && NT_SUCCESS(Status));
+    CHECK(!NT_SUCCESS(UserWrite64(&World, 1, Base, 1)));
+    CHECK(UserRead64(&World, 0, Place + PAGE_SIZE + 8, &Status) == 0xA8 && NT_SUCCESS(Status));
+
+    CHECK(NT_SUCCESS(MiUnmapViewEx(&B, Base, TRUE)));
+    Base = Place;
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&B, &Base, &Size, MI_MEM_RELEASE | MI_MEM_COALESCE_PLACEHOLDERS)));
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&B, Place, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == 0x10000);
+
+    CHECK(NT_SUCCESS(MiUnmapViewEx(&A, Place + PAGE_SIZE, FALSE)));
+    MiSegmentDereference(Segment);
+    SpaceDestroy(&World, 1, &B);
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionViewKey(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A, B;
+    PMI_SEGMENT Segment, Other, Found;
+    ULONG64 BaseA = 0, BaseB, Place = 0, Private = 0, Copy = 0, OtherBase = 0;
+    ULONG64 Size, ViewSize, OffsetA, OffsetB;
+    LONG References;
+
+    WorldCreate(&World, 256, 2, 1000);
+    SpaceCreate(&World, 0, &A);
+    SpaceCreate(&World, 1, &B);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 0x10000, MI_PROT_READWRITE, NULL,
+                                     NULL, NULL, 0, &Segment)));
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 0x10000, MI_PROT_READWRITE, NULL,
+                                     NULL, NULL, 0, &Other)));
+
+    ViewSize = 0x10000;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &BaseA, 0, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL, MI_PROT_READWRITE,
+                                 TRUE)));
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&B, &Place, &Size, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    BaseB = Place + PAGE_SIZE;
+    Size = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&B, &BaseB, &Size, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    ViewSize = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapViewEx(&B, Segment, &BaseB, 5 * PAGE_SIZE, &ViewSize, MI_PROT_READWRITE,
+                                 MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, MI_PROT_READWRITE, TRUE)));
+
+    References = Segment->ReferenceCount;
+    Found = NULL;
+    OffsetA = ~0ULL;
+    CHECK(NT_SUCCESS(MiQueryViewKey(&A, BaseA + 6 * PAGE_SIZE + 0x124, &Found, &OffsetA)));
+    CHECK(Found == Segment && OffsetA == 6 * PAGE_SIZE + 0x124);
+    CHECK(Segment->ReferenceCount == References + 1);
+    MiSegmentDereference(Found);
+    Found = NULL;
+    OffsetB = ~0ULL;
+    CHECK(NT_SUCCESS(MiQueryViewKey(&B, BaseB + PAGE_SIZE + 0x124, &Found, &OffsetB)));
+    CHECK(Found == Segment && OffsetB == OffsetA);
+    MiSegmentDereference(Found);
+    CHECK(Segment->ReferenceCount == References);
+
+    CHECK(NT_SUCCESS(MiQueryViewKey(&B, BaseB, &Found, &OffsetB)));
+    CHECK(Found == Segment && OffsetB == 5 * PAGE_SIZE);
+    MiSegmentDereference(Found);
+
+    ViewSize = 0x10000;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Other, &OtherBase, 0, &ViewSize, MI_PROT_READWRITE, 0, ~0ULL,
+                                 MI_PROT_READWRITE, TRUE)));
+    CHECK(NT_SUCCESS(MiQueryViewKey(&A, OtherBase + 6 * PAGE_SIZE + 0x124, &Found, &OffsetB)));
+    CHECK(Found == Other && OffsetB == OffsetA);
+    MiSegmentDereference(Found);
+
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Private, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE)));
+    Found = (PMI_SEGMENT)1;
+    CHECK(MiQueryViewKey(&A, Private + 8, &Found, &OffsetB) == STATUS_NOT_MAPPED_VIEW);
+    CHECK(MiQueryViewKey(&B, Place, &Found, &OffsetB) == STATUS_NOT_MAPPED_VIEW);
+    CHECK(MiQueryViewKey(&A, 0x7000000000ULL, &Found, &OffsetB) == STATUS_NOT_MAPPED_VIEW);
+
+    ViewSize = 0x10000;
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Copy, 0, &ViewSize, MI_PROT_WRITECOPY, 0, ~0ULL, MI_PROT_READWRITE,
+                                 TRUE)));
+    CHECK(MiQueryViewKey(&A, Copy + 8, &Found, &OffsetB) == STATUS_NOT_MAPPED_VIEW);
+    CHECK(Segment->ReferenceCount == References + 1);
+
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Copy)));
+    Size = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&A, &Private, &Size, MI_MEM_RELEASE)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, OtherBase)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, BaseA)));
+    CHECK(NT_SUCCESS(MiUnmapViewEx(&B, BaseB, TRUE)));
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&B, &Place, &Size, MI_MEM_RELEASE | MI_MEM_COALESCE_PLACEHOLDERS)));
+    Size = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&B, &Place, &Size, MI_MEM_RELEASE)));
+    MiSegmentDereference(Other);
+    MiSegmentDereference(Segment);
+    SpaceDestroy(&World, 1, &B);
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
 static void
 SectionSplitBootMapping(void)
 {
@@ -1666,6 +1944,10 @@ TestSection(void)
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
+    SectionPlaceholderPageOffset();
+    SectionPlaceholderViewClone();
+    SectionPageFileExtendLive();
+    SectionViewKey();
     SectionSplitBootMapping();
     SectionUncachedLargePages();
     SectionUncachedPageFile();

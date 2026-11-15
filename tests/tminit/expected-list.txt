@@ -1,0 +1,3 @@
+[[+]     ] boot
+[{+}     ] nt-session
+[{+}     ] linux-base

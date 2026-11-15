@@ -310,6 +310,12 @@ MACRO(EnterTrap, Flags)
     mov es, ax
     swapgs
 
+#if defined(ENABLE_ABI_PERSONALITY) && !defined(_USE_ML)
+    /* FaultIndicator 0x4C/0x4D marks a Linux system call frame at this same
+     * place on the stack; an interrupt frame must not look like one */
+    mov byte ptr [rbp + KTRAP_FRAME_FaultIndicator], 0
+#endif
+
     SAVE_USER_DEBUG_REGISTERS rbp
 
     /* Load kernel MXCSR */
@@ -385,6 +391,17 @@ MACRO(ExitTrap, Flags)
 
     cli
     RESTORE_USER_DEBUG_REGISTERS rbp
+
+#if defined(ENABLE_ABI_PERSONALITY) && !defined(_USE_ML)
+    mov rax, gs:[PcCurrentThread]
+    cmp byte ptr [rax + EtAbiFsBaseValid], 0
+    je 4f
+    mov edx, dword ptr [rax + EtAbiFsBase + 4]
+    mov eax, dword ptr [rax + EtAbiFsBase]
+    mov ecx, HEX(C0000100)
+    wrmsr
+4:
+#endif
 
     /* Swap gs to user mode */
     swapgs

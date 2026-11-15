@@ -147,6 +147,7 @@
 #include "po.h"
 #include "se.h"
 #include "tm.h"
+#include "tmabi.h"
 #include "ldr.h"
 #ifndef _WINKD_
 #include "kd.h"

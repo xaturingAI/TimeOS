@@ -468,11 +468,13 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bootcd.cmake.lst "${CMAKE_CURRENT_BINARY_
 
 image_list_command(bootcd _bootcd_list_command)
 add_custom_target(bootcd
+    COMMAND ${CMAKE_COMMAND} -E echo "Compiling TimeOS: assembling the boot CD"
     COMMAND ${_bootcd_list_command}
     COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/bootcd.iso
         ${ISO_COMMON_OPTIONS} ${ISO_BOOT_OPTIONS} ${ISO_BOOT_FILES_OPTIONS} ${ISO_LAYOUT_OPTIONS}
         -path-list ${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
     ${ISOHYBRID_BOOTCD_COMMAND}
+    COMMAND ${CMAKE_COMMAND} -E echo "Compiling TimeOS: finished, boot CD is ${REACTOS_BINARY_DIR}/bootcd.iso"
     DEPENDS ${ISOHYBRID_DEPENDS} native-mkisofs ${_livecd_overlay_deps}
     VERBATIM)
 

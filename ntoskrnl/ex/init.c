@@ -13,6 +13,9 @@
 #include <reactos/buildno.h>
 #include <reactos/smpdbg.h>
 #include "inbv/logo.h"
+#ifdef ENABLE_TMFS
+#include "tmfs/tmfs.h"
+#endif
 
 #define NDEBUG
 #include <debug.h>
@@ -745,6 +748,16 @@ ExpInitSystemPhase0(VOID)
     }
 
     ExSuiteMask = ExpGetSuiteMask();
+
+#ifdef ENABLE_ABI_PERSONALITY
+    if (!NT_SUCCESS(TmAbiInitialize()))
+    {
+        DPRINT1("Executive: ABI personality initialization failed\n");
+        return FALSE;
+    }
+#endif
+
+
     return TRUE;
 }
 
@@ -1936,6 +1949,33 @@ Phase1InitializationDiscard(IN PVOID Context)
     /* Initialize the I/O Subsystem */
     if (!IoInitSystem(LoaderBlock)) KeBugCheck(IO1_INITIALIZATION_FAILED);
 
+#ifdef ENABLE_TMFS
+    if (!NT_SUCCESS(TmfsInitialize()))
+    {
+        DPRINT1("Executive: TMFS initialization failed, continuing without it\n");
+    }
+    else if (TmfsGlobalSuperblock != NULL && TmfsGlobalSuperblock->Root != NULL &&
+             !NT_SUCCESS(TmfsCreateStandardDirectories(TmfsGlobalSuperblock,
+                                                       TmfsGlobalSuperblock->Root)))
+    {
+        DPRINT1("Executive: TMFS Layout E directory creation failed\n");
+    }
+    else
+    {
+        DPRINT1("Executive: TMFS initialized with Layout E directory structure\n");
+    }
+
+    if (TmfsGlobalSuperblock != NULL)
+    {
+        NTSTATUS TmfsDeviceStatus = TmfsRegisterDevice();
+        if (!NT_SUCCESS(TmfsDeviceStatus))
+        {
+            DPRINT1("Executive: TMFS control device registration failed: 0x%lx\n",
+                    TmfsDeviceStatus);
+        }
+    }
+#endif
+
     /* Are we in safe mode? */
     if (InitSafeBootMode)
     {
@@ -2049,7 +2089,24 @@ Phase1InitializationDiscard(IN PVOID Context)
 
     /* Launch initial process */
     ProcessInfo = &InitBuffer->ProcessInfo;
+#if defined(ENABLE_TM_DINIT) && defined(TM_INIT_MODE_DINIT)
+    /* Dinit is the first user process. Its nt-session service asks for the
+     * NT session manager; if Dinit cannot do that, the wait times out and
+     * the session manager is started regardless. */
+    TmInitStartServiceManager();
+    TmInitWaitForNtSessionRequest();
+#endif
+
     ExpLoadInitialProcess(InitBuffer, &ProcessParameters, &Environment);
+
+#ifdef ENABLE_TM_DINIT
+    TmInitNtSessionStarted(ProcessInfo->ProcessHandle);
+#ifndef TM_INIT_MODE_DINIT
+    /* The NT session manager has been created: seed /etc/dinit.d and start
+     * Dinit beside it. Done before the wait below so both come up together. */
+    TmInitStartServiceManager();
+#endif
+#endif
 
     /* Wait 5 seconds for initial process to initialize */
     Timeout.QuadPart = Int32x32To64(5, -10000000);

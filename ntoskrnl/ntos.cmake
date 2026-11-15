@@ -584,3 +584,145 @@ endif()
 else()
     add_definitions(-D_WINKD_)
 endif()
+
+if(ENABLE_ABI_PERSONALITY)
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_registry.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_nt.c)
+    add_definitions(-DENABLE_ABI_PERSONALITY)
+endif()
+
+if(ENABLE_TMFS)
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_init.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_inode.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dentry.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_file.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dir.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dev.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_device.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_path.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_proc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_fd.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pipe.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_xattr.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pty.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_inode_ops.c)
+    add_definitions(-DENABLE_TMFS)
+endif()
+
+if(ENABLE_TM_LINUX_ABI)
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_process.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_fs.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_event.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_socket.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_misc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_fork.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_exec.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_signal.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_thread.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_futex.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_mmap.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_lock.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_at.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_xattr.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_inotify.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmrandom.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmrandom_core.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_proc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_tty.c)
+    add_definitions(-DENABLE_TM_LINUX_ABI)
+    if(ENABLE_TM_LINUX_VDSO)
+        list(APPEND SOURCE
+            ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_vdso.c
+            ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmvdso_core.c)
+        add_definitions(-DENABLE_TM_LINUX_VDSO)
+    endif()
+endif()
+
+if(ENABLE_TM_DINIT)
+    if(NOT TM_INIT_MODE MATCHES "^(NT|COMPANION|DINIT)$")
+        message(FATAL_ERROR "TM_INIT_MODE must be NT, COMPANION or DINIT, not '${TM_INIT_MODE}'")
+    endif()
+
+    # Compile the Dinit service descriptions into the kernel: the root
+    # filesystem is in memory, so /etc/dinit.d is seeded at boot. They are
+    # boot/tminit/dinit.d (every mode) plus boot/tminit/mode-dinit or
+    # mode-companion (the services that differ with who starts the NT session).
+    if(TM_INIT_MODE STREQUAL "DINIT")
+        set(_tm_mode_dir "mode-dinit")
+    else()
+        set(_tm_mode_dir "mode-companion")
+    endif()
+    # With busybox in the image (TM_BUSYBOX_BINARY), boot/tminit/with-busybox
+    # is added last; a file there replaces one of the same name from the
+    # other two folders.
+    set(_tm_service_dirs "dinit.d" "${_tm_mode_dir}")
+    if(TM_BUSYBOX_BINARY)
+        list(APPEND _tm_service_dirs "with-busybox")
+    endif()
+    set(_tm_services)
+    set(_tm_service_names)
+    foreach(_tm_service_dir ${_tm_service_dirs})
+        file(GLOB _tm_dir_services CONFIGURE_DEPENDS
+             "${REACTOS_SOURCE_DIR}/boot/tminit/${_tm_service_dir}/*")
+        foreach(_tm_service ${_tm_dir_services})
+            get_filename_component(_tm_service_name "${_tm_service}" NAME)
+            list(FIND _tm_service_names "${_tm_service_name}" _tm_service_index)
+            if(_tm_service_index GREATER -1)
+                list(REMOVE_AT _tm_service_names ${_tm_service_index})
+                list(REMOVE_AT _tm_services ${_tm_service_index})
+            endif()
+            list(APPEND _tm_service_names "${_tm_service_name}")
+            list(APPEND _tm_services "${_tm_service}")
+        endforeach()
+    endforeach()
+    list(SORT _tm_services)
+    set(_tm_services_h "/* Generated from boot/tminit (${_tm_service_dirs}) by ntoskrnl/ntos.cmake. Do not edit. */\n")
+    string(APPEND _tm_services_h "static const TM_INIT_SERVICE_FILE TmInitServiceFiles[] =\n{\n")
+    foreach(_tm_service ${_tm_services})
+        get_filename_component(_tm_service_name "${_tm_service}" NAME)
+        if(NOT _tm_service_name MATCHES "^[A-Za-z0-9_.@-]+$")
+            message(FATAL_ERROR "Unsupported Dinit service file name: ${_tm_service_name}")
+        endif()
+        file(READ "${_tm_service}" _tm_service_text)
+        string(REPLACE "\\" "\\\\" _tm_service_text "${_tm_service_text}")
+        string(REPLACE "\"" "\\\"" _tm_service_text "${_tm_service_text}")
+        string(REPLACE "\r" "" _tm_service_text "${_tm_service_text}")
+        string(REPLACE "\n" "\\n\"\n        \"" _tm_service_text "${_tm_service_text}")
+        string(APPEND _tm_services_h "    { \"${_tm_service_name}\",\n        \"${_tm_service_text}\" },\n")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_tm_service}")
+    endforeach()
+    string(APPEND _tm_services_h "};\n")
+    # ntos.cmake is included once per kernel flavour; write only on change so
+    # the kernel is not rebuilt by every configure run.
+    set(_tm_services_file "${REACTOS_BINARY_DIR}/sdk/include/reactos/tm_dinit_services.h")
+    set(_tm_services_old "")
+    if(EXISTS "${_tm_services_file}")
+        file(READ "${_tm_services_file}" _tm_services_old)
+    endif()
+    if(NOT _tm_services_old STREQUAL _tm_services_h)
+        file(WRITE "${_tm_services_file}" "${_tm_services_h}")
+    endif()
+
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_init.c)
+    add_definitions(-DENABLE_TM_DINIT)
+    if(TM_BUSYBOX_BINARY)
+        add_definitions(-DENABLE_TM_BUSYBOX)
+    endif()
+    if(TM_MUSL_LOADER)
+        add_definitions(-DENABLE_TM_MUSL_LOADER)
+    endif()
+    if(TM_LINUXBASE_ARCHIVES)
+        list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmcpio_core.c)
+        add_definitions(-DENABLE_TM_LINUXBASE_ARCHIVES)
+    endif()
+    if(TM_INIT_MODE STREQUAL "COMPANION")
+        add_definitions(-DTM_INIT_MODE_COMPANION)
+    elseif(TM_INIT_MODE STREQUAL "DINIT")
+        add_definitions(-DTM_INIT_MODE_DINIT)
+    endif()
+endif()

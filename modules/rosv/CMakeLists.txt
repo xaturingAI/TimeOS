@@ -40,6 +40,9 @@ set(ROSV_SOURCES
     ${rosv_asm})
 
 add_library(rosv MODULE ${ROSV_SOURCES})
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(rosv PRIVATE -Wno-unused-but-set-global -Wno-unused-but-set-variable)
+endif()
 target_include_directories(rosv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set_module_type(rosv kernelmodedriver)
 add_importlibs(rosv netio ntoskrnl hal)

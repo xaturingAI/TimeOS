@@ -1,0 +1,66 @@
+# Dinit build configuration for TimeOS (Linux personality, x86-64).
+#
+# Dinit runs on TimeOS as an unmodified Linux ELF process. It is built on a
+# Linux host with the host compiler and linked statically, because the TimeOS
+# Linux personality does not have a dynamic loader yet (compat ladder L3).
+#
+# The Dinit sources are the unmodified upstream release in submodules/dinit
+# (feed "dinit" in feeds.conf.default). boot/tminit/build-dinit.sh copies this
+# file to <dinit>/mconfig in a scratch copy and runs make; the "tm_dinit"
+# target does that when ENABLE_TM_DINIT is on.
+
+# Paths, as seen by a Linux-personality process (FHS view).
+#
+# The Linux view of TimeOS is synthesized: /usr comes from the "-linux"
+# software folders, /etc from Settings, /run is in memory. Install with
+#   make DESTDIR=<root>/Software/Dinit/<version>-linux-x64/Files install
+# so the package folder holds Files/usr/bin/dinit and so on.
+
+BINDIR=/usr/bin
+SBINDIR=/usr/sbin
+MANDIR=/usr/share/man
+SYSCONTROLSOCKET=/run/dinitctl
+
+# General build options.
+#
+#   -static        : required until the Linux personality loads shared objects
+#   -fno-rtti      : Dinit does not need run-time type information
+#   -Os            : small image; the boot root is in memory
+# Link-time optimisation is left off so the binary can be reproduced with any
+# host toolchain version.
+
+CXX=g++
+CPPFLAGS=
+CXXFLAGS=-std=c++11 -Os -Wall -fno-rtti
+LDFLAGS_BASE=-static
+LDFLAGS=$(LDFLAGS_BASE) $(CXXFLAGS)
+BUILD_SHUTDOWN=yes
+SHUTDOWN_PREFIX=
+TEST_CXXFLAGS=-std=c++11 -Os -Wall -fno-rtti -fsanitize=address,undefined
+TEST_LDFLAGS_BASE=
+TEST_LDFLAGS=$(TEST_LDFLAGS_BASE) $(TEST_CXXFLAGS)
+
+# Features.
+#
+# Each of these needs a kernel interface the TimeOS Linux personality does not
+# provide yet. Turn one on only after the matching rows in
+# docs/LINUX_COMPAT.md are "done":
+#   SUPPORT_CGROUPS      : cgroups v2 (ladder L8)
+#   SUPPORT_CAPABILITIES : libcap and capset (security model, Phase 9)
+#   SUPPORT_IOPRIO       : ioprio_set
+#   SUPPORT_OOM_ADJ      : /proc/<pid>/oom_score_adj
+#   USE_UTMPX            : no utmp database in the in-memory root
+#   USE_INITGROUPS       : static glibc cannot load NSS modules for group lookup
+
+SUPPORT_CGROUPS=0
+SUPPORT_CAPABILITIES=0
+SUPPORT_IOPRIO=0
+SUPPORT_OOM_ADJ=0
+USE_UTMPX=0
+USE_INITGROUPS=0
+
+# Service defaults.
+
+DEFAULT_AUTO_RESTART=ALWAYS
+DEFAULT_START_TIMEOUT=60
+DEFAULT_STOP_TIMEOUT=10

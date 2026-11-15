@@ -1870,7 +1870,7 @@ MiMapViewInternal(
     PMI_VAD Placeholder = NULL;
     BOOLEAN Replace = (BOOLEAN)((AllocationType & MI_MEM_REPLACE_PLACEHOLDER) != 0);
 
-    if ((SectionOffset & (MI_ALLOCATION_GRANULARITY - 1)) ||
+    if ((SectionOffset & ((Replace ? PAGE_SIZE : MI_ALLOCATION_GRANULARITY) - 1)) ||
         (Start & ((Replace ? PAGE_SIZE : MI_ALLOCATION_GRANULARITY) - 1)) ||
         (Replace && (Start == 0 || (AllocationType & MI_MEM_LARGE_PAGES))))
         return STATUS_INVALID_PARAMETER;
@@ -2081,6 +2081,32 @@ MiUnmapViewEx(
     if (Vad != NULL)
         MI_FREE(Vad);
     MiSegmentDereference(Segment);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+MiQueryViewKey(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Address,
+    _Out_ PMI_SEGMENT *Segment,
+    _Out_ PULONG64 SegmentOffset)
+{
+    PMI_VAD Vad;
+
+    if (Address < Space->LowestVa || Address > Space->HighestVa)
+        return STATUS_NOT_MAPPED_VIEW;
+
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Vad = MiVadLocate(Space, Address);
+    if (Vad == NULL || Vad->Segment == NULL || Vad->Type != MiVadMapped || Vad->CopyOnWrite || Vad->Placeholder)
+    {
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        return STATUS_NOT_MAPPED_VIEW;
+    }
+    MiSegmentReference(Vad->Segment);
+    *Segment = Vad->Segment;
+    *SegmentOffset = (Vad->SegmentPageOffset << PAGE_SHIFT) + (Address - MI_VAD_START(Vad));
+    MI_RW_RELEASE_SHARED(&Space->Lock);
     return STATUS_SUCCESS;
 }
 

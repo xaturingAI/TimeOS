@@ -478,28 +478,28 @@ DumpPointer(DWORD dwTypeIndex, PENUMINFO pei, INT indent)
 VOID
 PrintVariant(VARIANT *v)
 {
-//      printf("<vt%d>", v->n1.n2.vt);
-	switch (v->n1.n2.vt)
+//      printf("<vt%d>", V_VT(v));
+	switch (V_VT(v))
 	{
 	case VT_I1:
-		printf("%d", (INT)v->n1.n2.n3.cVal);
+		printf("%d", (INT)V_I1(v));
 		break;
 	case VT_UI1:
-		printf("0x%x", (UINT)v->n1.n2.n3.cVal);
+		printf("0x%x", (UINT)V_I1(v));
 		break;
 	case VT_I2:
-		printf("%d", (UINT)v->n1.n2.n3.iVal);
+		printf("%d", (UINT)V_I2(v));
 		break;
 	case VT_UI2:
-		printf("0x%x", (UINT)v->n1.n2.n3.iVal);
+		printf("0x%x", (UINT)V_I2(v));
 		break;
 	case VT_INT:
 	case VT_I4:
-		printf("%d", (UINT)v->n1.n2.n3.lVal);
+		printf("%d", (UINT)V_I4(v));
 		break;
 	case VT_UINT:
 	case VT_UI4:
-		printf("0x%x", (UINT)v->n1.n2.n3.lVal);
+		printf("0x%x", (UINT)V_I4(v));
 		break;
 	}
 }
@@ -593,7 +593,6 @@ DumpUDT(DWORD dwTypeIndex, PENUMINFO pei, INT indent, BOOL bMembers)
 	DWORD dwDataKind;
 	DWORD dwTypeId;
 	DWORD dwCount;
-	WCHAR *pszTypeName;
 
 	SymGetTypeInfo(hProcess, dwModuleBase, dwTypeIndex, TI_GET_SYMNAME, &pszNameX);
 	SymGetTypeInfo(hProcess, dwModuleBase, dwTypeIndex, TI_GET_UDTKIND, &dwUDTKind);
@@ -642,7 +641,6 @@ DumpUDT(DWORD dwTypeIndex, PENUMINFO pei, INT indent, BOOL bMembers)
 			DWORD dwOffset;
 
 			pszName = L"";
-			pszTypeName = L"";
 
 			SymGetTypeInfo(hProcess, dwModuleBase, tfpex.tfp.ChildId[i], TI_GET_SYMNAME, &pszName);
 			SymGetTypeInfo(hProcess, dwModuleBase, tfpex.tfp.ChildId[i], TI_GET_DATAKIND, &dwDataKind);

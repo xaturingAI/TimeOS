@@ -76,8 +76,8 @@ target_compile_definitions(ncftp PRIVATE
     _CRT_DECLARE_NONSTDC_NAMES=1
     strcasecmp=_stricmp
 )
-if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(ncftp PRIVATE -Wno-unused-but-set-variable)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(ncftp PRIVATE -Wno-unused-but-set-variable -Wno-unused-const-variable)
 endif()
 add_importlibs(ncftp advapi32 user32 ws2_32 msvcrt kernel32)
 add_cd_file(TARGET ncftp DESTINATION reactos/system32 FOR all)

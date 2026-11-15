@@ -1,0 +1,54 @@
+echo TERMT one $((40+2))
+tty
+stty size
+sleep 30
+@wait 1500
+^C
+echo TERMT after-ctrl-c $?
+echo TERMT typoxx^?^?ok
+echo TERMT killed-line\
+^U
+echo TERMT word one two\
+^W^Wthree
+read -r v; echo TERMT read=[$v]
+typed answer
+sh -c 'trap "echo TERMT got-int" INT; sleep 30'
+@wait 1500
+^C
+@wait 500
+echo TERMT bg; sleep 1 & wait; echo TERMT bg-done
+@wait 1500
+cat
+line through cat
+^D
+echo TERMT cat-done
+readlink /proc/self/fd/1
+sleep 30
+@wait 1000
+^Z
+@wait 700
+echo TERMT stopped $?
+jobs
+fg
+@wait 1000
+^C
+@wait 700
+echo TERMT fg-int $?
+sleep 5 &
+@wait 300
+kill -STOP $!
+@wait 500
+echo TERMT state $(cut -d' ' -f3 /proc/$!/stat)
+kill -CONT $!
+@wait 300
+echo TERMT state $(cut -d' ' -f3 /proc/$!/stat)
+kill $!; wait $!; echo TERMT killed $?
+head -n 1 | sed 's/^/TERMT bg-read-got /' &
+@wait 2000
+jobs
+fg
+@wait 700
+input for fg
+@wait 700
+echo TERMT done-jobs
+exit 7

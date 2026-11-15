@@ -390,7 +390,7 @@ if "!CMAKE_GENERATOR!" == "Ninja" (
 )
 
 REM Display information
-echo Configuring a new ReactOS build on:
+echo Compiling TimeOS: configuring a new build on:
 (for /f "delims=" %%x in ('ver') do @echo %%x) & echo.
 
 REM Create directories
@@ -481,6 +481,17 @@ if "!_ROSCONFIG_OK!" == "1" (
     if exist "!_ROSCONFIG_OVERRIDES!" del /q "!_ROSCONFIG_OVERRIDES!"
 )
 
+REM Dinit (the TimeOS init) is a Linux program: it cannot be compiled on a Windows host.
+if exist "!_ROSCONFIG_CACHE!" (
+    findstr /b /c:"ENABLE_TM_DINIT=y" "!_ROSCONFIG_CACHE!" > NUL 2>&1
+    if !ERRORLEVEL! == 0 (
+        echo Note: ENABLE_TM_DINIT is on. Dinit cannot be compiled on this host.
+        echo Pass -DTM_DINIT_PREBUILT_DIR=^<dir^> with static Linux x86-64 builds of:
+        echo   dinit dinitctl dinit-check dinit-monitor shutdown tm-ntsession
+        echo CMake stops with an error if that directory is not given.
+    )
+)
+
 if "%VS_SOLUTION%" == "1" (
     if exist build.ninja (
         echo. & echo Error: This directory has already been configured for ninja.
@@ -552,7 +563,7 @@ if "%VS_SOLUTION%" == "1" (
     set ENDV= Execute appropriate build commands ^(e.g. ninja, make, nmake, etc.^)%ENDV%
 )
 
-echo. & echo Configure script complete^^!%ENDV%
+echo. & echo Compiling TimeOS: configure complete^^!%ENDV%
 
 goto quit
 

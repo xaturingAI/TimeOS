@@ -542,7 +542,7 @@ static HRESULT DumpCommand(PCWSTR Path)
                 else if (pDBH->dwSignature == EXP_VISTA_ID_LIST_SIG && pDBH->cbSize >= 8 + 2)
                 {
                     wprintf(L" %hs\n", SigName);
-                    Dump((LPITEMIDLIST)pFirstMember, INDENT + 1);
+                    Dump((LPITEMIDLIST)pFirstMember, INDENT " ");
                 }
                 else
                 {

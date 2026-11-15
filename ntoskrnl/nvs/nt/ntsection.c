@@ -1798,7 +1798,7 @@ MiMapSectionView(
     }
     else
     {
-        ULONG64 Delta = Offset & (MI_ALLOCATION_GRANULARITY - 1);
+        ULONG64 Delta = Offset & (((AllocationType & MEM_REPLACE_PLACEHOLDER) ? PAGE_SIZE : MI_ALLOCATION_GRANULARITY) - 1);
         ULONG64 SectionSize = (ULONG64)Section->SizeOfSection.QuadPart;
 
         if (Offset >= SectionSize || Size > ~0ULL - Offset ||
@@ -1960,6 +1960,69 @@ MmUnmapViewOfSection(
     _In_ PVOID BaseAddress)
 {
     return MiUnmapProcessView(Process, BaseAddress, FALSE);
+}
+
+NTSTATUS
+NTAPI
+MmTmQueryMappingKey(
+    _In_ PEPROCESS Process,
+    _In_ PVOID Address,
+    _Out_ PVOID *Key,
+    _Out_ PULONG64 Offset)
+{
+    PMI_SEGMENT Segment;
+    NTSTATUS Status;
+
+    if (MI_IS_SYSTEM_VA(Address) || Process->Vm.Instance.VmWorkingSetList == NULL)
+        return STATUS_NOT_MAPPED_VIEW;
+    Status = MiQueryViewKey(MiSpaceOfProcess(Process), (ULONG64)(ULONG_PTR)Address, &Segment, Offset);
+    if (NT_SUCCESS(Status))
+        *Key = Segment;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+MmTmExtendSection(
+    _In_ PVOID SectionObject,
+    _In_ ULONG64 NewSize)
+{
+    PMI_SECTION_OBJECT Section = SectionObject;
+    NTSTATUS Status;
+
+    if (Section->Control->Image || Section->Control->FileObject != NULL || Section->Control->Segment == NULL)
+        return STATUS_SECTION_NOT_EXTENDED;
+    if (NewSize <= (ULONG64)Section->SizeOfSection.QuadPart)
+        return STATUS_SUCCESS;
+    Status = MiSegmentExtend(Section->Control->Segment, NewSize);
+    if (NT_SUCCESS(Status))
+        Section->SizeOfSection.QuadPart = (LONGLONG)NewSize;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+MmTmUnmapViewToPlaceholder(
+    _In_ PEPROCESS Process,
+    _In_ PVOID BaseAddress)
+{
+    return MiUnmapProcessView(Process, BaseAddress, TRUE);
+}
+
+VOID
+NTAPI
+MmTmReferenceMappingKey(
+    _In_ PVOID Key)
+{
+    MiSegmentReference((PMI_SEGMENT)Key);
+}
+
+VOID
+NTAPI
+MmTmReleaseMappingKey(
+    _In_ PVOID Key)
+{
+    MiSegmentDereference((PMI_SEGMENT)Key);
 }
 
 NTSTATUS
@@ -2561,8 +2624,9 @@ NtMapViewOfSection(
         Status = STATUS_INVALID_PARAMETER;
     }
     else if (!Section->Control->Physical && !(AllocationType & MEM_DOS_LIM) &&
-             ((((AllocationType & MEM_REPLACE_PLACEHOLDER) ? 0 : (ULONG_PTR)SafeBase) |
-               (ULONG64)SafeOffset.QuadPart) & (MI_ALLOCATION_GRANULARITY - 1)))
+             ((AllocationType & MEM_REPLACE_PLACEHOLDER)
+              ? ((ULONG64)SafeOffset.QuadPart & (PAGE_SIZE - 1))
+              : (((ULONG_PTR)SafeBase | (ULONG64)SafeOffset.QuadPart) & (MI_ALLOCATION_GRANULARITY - 1))))
     {
         Status = STATUS_MAPPED_ALIGNMENT;
     }

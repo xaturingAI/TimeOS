@@ -1,0 +1,8 @@
+# TimeOS boot target. Dinit starts this service by default.
+#
+# It only groups the two halves of the system. Each half is its own service so
+# that one can fail or be restarted without taking the other down.
+
+type = internal
+waits-for = nt-session
+waits-for = linux-base

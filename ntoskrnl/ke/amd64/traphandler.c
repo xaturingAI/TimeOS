@@ -52,6 +52,13 @@ KiDpcInterruptHandler(VOID)
     /* Enable interrupts */
     _enable();
 
+#ifdef ENABLE_TM_LINUX_ABI
+    if (Prcb->NextThread || (Prcb->QuantumEnd && Prcb->ReadySummary != 0))
+    {
+        TmLinuxRseqNotePreempt(Prcb->CurrentThread);
+    }
+#endif
+
     /* Check for quantum end */
     if (Prcb->QuantumEnd)
     {
@@ -243,6 +250,24 @@ KiSystemCallHandler(
 
     /* Enable interrupts */
     _enable();
+
+#ifdef ENABLE_ABI_PERSONALITY
+    {
+        PEPROCESS Process =
+            CONTAINING_RECORD(Thread->ApcState.Process, EPROCESS, Pcb);
+        PTM_ABI_PERSONALITY Personality = Process->AbiPersonality;
+
+        if (Personality != NULL && Personality->SyscallDispatch != NULL)
+        {
+            if (Personality->Id == TM_ABI_ID_LINUX)
+            {
+                TrapFrame->FaultIndicator = 0x4C;
+            }
+            Personality->SyscallDispatch(TrapFrame);
+            return (PVOID)TmAbiSyscallReturn;
+        }
+    }
+#endif
 
     /* If the usermode rsp was not a usermode address, prepare an exception */
     if (UserRsp > MmUserProbeAddress) UserRsp = MmUserProbeAddress;

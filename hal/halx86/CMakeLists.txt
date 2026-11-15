@@ -4,6 +4,14 @@ add_definitions(
     -D_NTHAL_
     -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
 
+# The HAL's clock and profile interrupt entries are built from the kernel's
+# trap macros (sdk/include/asm/trapamd64.inc). With an ABI personality their
+# return to user mode must load the thread's FS base (Linux TLS) like every
+# other one; without this define they skipped it.
+if(ENABLE_ABI_PERSONALITY)
+    add_definitions(-DENABLE_ABI_PERSONALITY)
+endif()
+
 include_directories(
     include
     ${REACTOS_SOURCE_DIR}/hal/arch/common/include

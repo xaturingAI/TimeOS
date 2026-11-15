@@ -579,6 +579,12 @@ PspExitThread(IN NTSTATUS ExitStatus)
     /* Run down kernel thread-local storage while the thread is still valid. */
     PspTlsThreadCleanup(Thread);
 
+#ifdef ENABLE_ABI_PERSONALITY
+    /* Let the ABI personality release its per-thread state, however the
+     * thread ends */
+    TmAbiThreadExit(Thread);
+#endif
+
     /* Lock the Process before we modify its thread entries */
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&CurrentProcess->ProcessLock);
@@ -1226,6 +1232,12 @@ PspExitProcess(IN BOOLEAN LastThread,
             /* Set it to default */
             ZwSetTimerResolution(KeMaximumIncrement, 0, &Actual);
         }
+
+#ifdef ENABLE_ABI_PERSONALITY
+        /* Let the ABI personality release its per-process state. This runs
+         * in the exiting process, whatever ended it. */
+        TmAbiProcessExit(Process);
+#endif
 
         if (Process->Job)
         {

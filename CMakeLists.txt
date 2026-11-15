@@ -12,6 +12,10 @@ endif()
 
 project(REACTOS)
 
+# The project variable names are inherited from the code base TimeOS started
+# from; the build identifies itself as TimeOS.
+message(STATUS "Compiling TimeOS: configuring the build")
+
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_INCLUDE_DIRECTORIES_PROJECT_BEFORE ON)
 set(CMAKE_SHARED_LIBRARY_PREFIX "")

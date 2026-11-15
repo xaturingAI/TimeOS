@@ -273,6 +273,12 @@ PsReferenceProcessFilePointer(
 //
 // Process Routines
 //
+
+/* Internal PspCreateProcess flag, never accepted from a caller of the system
+ * services: do not clone the parent's address space and do not use its image
+ * section. For processes whose image is loaded by an ABI personality (ELF). */
+#define PSP_CREATE_FLAGS_EMPTY_ADDRESS_SPACE 0x80000000
+
 NTSTATUS
 NTAPI
 PspCreateProcess(

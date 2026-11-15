@@ -1,0 +1,13 @@
+# Makes the busybox programs available under their own names (/bin/sh,
+# /bin/ls, ...) as hard links to /bin/busybox.
+#
+# Only in images built with TM_BUSYBOX_BINARY set: the kernel copies that
+# binary to /bin/busybox of the in-memory root at boot, and the root starts
+# empty on every boot, so the links are made again each time.
+#
+# A scripted service: Dinit runs the command once and the service counts as
+# started when it exits with 0.
+
+type = scripted
+command = /bin/busybox --install /bin
+restart = false

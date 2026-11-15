@@ -229,6 +229,9 @@ sync_feeds() {
 	if ffmpeg_enabled; then
 		FEEDS_WANTED="$FEEDS_WANTED ffmpeg"
 	fi
+	if dinit_enabled; then
+		FEEDS_WANTED="$FEEDS_WANTED dinit"
+	fi
 
 	echo "Updating source feeds:$FEEDS_WANTED"
 	# shellcheck disable=SC2086
@@ -297,6 +300,63 @@ verify_arm64_sources() {
 		[ -f "$FEX_CHECKOUT_DIR/External/unordered_dense/CMakeLists.txt" ] &&
 		[ -f "$FEX_CHECKOUT_DIR/External/xxhash/cmake_unofficial/CMakeLists.txt" ] ||
 		optional_fex_warning "the fex-arm64ec feed is incomplete; run scripts/feeds update fex-arm64ec"
+}
+
+# Dinit (the TimeOS init) is a Linux program built with the host C++ compiler
+# and linked statically. Check that before CMake starts, so a missing static
+# C++ runtime is reported here instead of in the middle of the build.
+dinit_enabled() {
+	DINIT_SETTING=$(rosconfig_cache_get ENABLE_TM_DINIT)
+	for DINIT_ARG in $ROS_CMAKEOPTS; do
+		case "$DINIT_ARG" in
+			-DENABLE_TM_DINIT=*|-DENABLE_TM_DINIT:*=*)
+				DINIT_SETTING=$(printf '%s' "${DINIT_ARG#*=}" | tr '[:lower:]' '[:upper:]')
+				;;
+			-DTM_DINIT_PREBUILT_DIR=?*|-DTM_DINIT_PREBUILT_DIR:*=?*)
+				# Prebuilt binaries: nothing is compiled on this host.
+				return 1
+				;;
+		esac
+	done
+	case "$DINIT_SETTING" in
+		y|1|ON|YES|TRUE|Y) return 0 ;;
+	esac
+	return 1
+}
+
+verify_dinit_host() {
+	dinit_enabled || return 0
+	[ "${ROSBE_DOCKER_ACTIVE:-0}" = "1" ] && return 0
+	[ "$(uname -s)" = "Linux" ] ||
+		fail "ENABLE_TM_DINIT needs a Linux host; pass -DTM_DINIT_PREBUILT_DIR=<dir> with prebuilt binaries"
+	DINIT_CXX=${TM_HOST_CXX:-g++}
+	command -v "$DINIT_CXX" >/dev/null 2>&1 ||
+		fail "ENABLE_TM_DINIT needs the host C++ compiler '$DINIT_CXX' (set TM_HOST_CXX to use another)"
+	command -v make >/dev/null 2>&1 || fail "ENABLE_TM_DINIT needs GNU make on the host"
+	DINIT_CC=${TM_HOST_CC:-gcc}
+	command -v "$DINIT_CC" >/dev/null 2>&1 ||
+		fail "ENABLE_TM_DINIT needs the host C compiler '$DINIT_CC' (set TM_HOST_CC to use another)"
+	DINIT_PROBE=$(mktemp -d) || fail "could not create a temporary directory"
+	printf '#include <string>\nint main() { std::string s("x"); return (int)s.size() - 1; }\n' > "$DINIT_PROBE/probe.cc"
+	if ! "$DINIT_CXX" -std=c++11 -static -o "$DINIT_PROBE/probe" "$DINIT_PROBE/probe.cc" >/dev/null 2>&1; then
+		rm -rf "$DINIT_PROBE"
+		fail "ENABLE_TM_DINIT: '$DINIT_CXX' cannot link a static C++ program; install the static libc and libstdc++"
+	fi
+	rm -rf "$DINIT_PROBE"
+	DINIT_MODE=$(rosconfig_cache_get TM_INIT_MODE)
+	for DINIT_ARG in $ROS_CMAKEOPTS; do
+		case "$DINIT_ARG" in
+			-DTM_INIT_MODE=*|-DTM_INIT_MODE:*=*) DINIT_MODE=${DINIT_ARG#*=} ;;
+		esac
+	done
+	echo "Dinit:         built with host $DINIT_CXX (static, Linux x86-64), init mode ${DINIT_MODE:-COMPANION}"
+}
+
+# Runs after sync_feeds, which clones the dinit feed when it is enabled.
+verify_dinit_sources() {
+	dinit_enabled || return 0
+	[ -f "$REACTOS_SOURCE_DIR/submodules/dinit/src/dinit.cc" ] ||
+		fail "ENABLE_TM_DINIT is on but the dinit feed is not checked out; run scripts/feeds update dinit"
 }
 
 lower_build_type() {
@@ -649,7 +709,7 @@ else
 	rm -f "$ROSCONFIG_OVERRIDES"
 fi
 
-echo "Configuring a new ReactOS build on:"
+echo "Compiling TimeOS: configuring a new build on:"
 uname -srm
 echo
 echo "RosBE root:    $ROSBE_ROOT"
@@ -667,10 +727,12 @@ fi
 echo
 
 install_host_packages
+verify_dinit_host
 sync_glmark2_submodule
 sync_feeds
 verify_kdb_sources
 verify_arm64_sources
+verify_dinit_sources
 
 cd "$BUILD_DIR" || exit 1
 
@@ -689,7 +751,7 @@ cmake -G "$CMAKE_GENERATOR" \
 	$ROS_CMAKEOPTS \
 	"$REACTOS_SOURCE_DIR"
 if [ $? -ne 0 ]; then
-	echo "An error occurred while configuring ReactOS"
+	echo "An error occurred while configuring TimeOS"
 	exit 1
 fi
 
@@ -708,7 +770,7 @@ else
 fi
 
 echo "========================================"
-echo "Configure script complete."
+echo "Compiling TimeOS: configure complete."
 echo "Build the boot CD with:"
 printf '  cd %s && %s bootcd\n' "$BUILD_HINT_PATH" "$BUILD_TOOL"
 echo "========================================"

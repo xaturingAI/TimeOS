@@ -1,0 +1,8 @@
+# The NT session: smss.exe, and through it csrss.exe, winlogon.exe,
+# services.exe (the NT Service Control Manager) and lsass.exe.
+#
+# This file is used with TM_INIT_MODE=COMPANION (and NT): the kernel has
+# already started smss.exe before Dinit runs, so this is a marker with
+# nothing to start. The TM_INIT_MODE=DINIT version is ../mode-dinit/nt-session.
+
+type = internal

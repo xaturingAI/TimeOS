@@ -1,0 +1,18 @@
+# The NT session: smss.exe, and through it csrss.exe, winlogon.exe,
+# services.exe (the NT Service Control Manager) and lsass.exe.
+#
+# This file is used with TM_INIT_MODE=DINIT: Dinit is the first user process
+# and this service starts the NT session. tm-ntsession asks the kernel for it
+# through /dev/tminit, reports readiness on descriptor 3 once smss.exe exists,
+# and then stays alive for as long as smss.exe does.
+#
+# Not restarted: NT cannot start a second session manager. If the kernel does
+# not get the request within 30 seconds of starting Dinit it starts smss.exe
+# itself, so a broken Dinit does not stop the boot.
+#
+# See docs/design/dinit-init.md, stage 2.
+
+type = process
+command = /usr/sbin/tm-ntsession -r 3
+ready-notification = pipefd:3
+restart = false

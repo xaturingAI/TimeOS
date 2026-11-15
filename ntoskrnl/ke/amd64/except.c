@@ -425,6 +425,14 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
     }
     else
     {
+#ifdef ENABLE_TM_LINUX_ABI
+        if (PsGetCurrentProcess()->AbiPersonality != NULL &&
+            PsGetCurrentProcess()->AbiPersonality->Id == TM_ABI_ID_LINUX)
+        {
+            TmLinuxHandleUserException(ExceptionRecord, ExceptionFrame, TrapFrame);
+            return;
+        }
+#endif
         /* User mode exception, was it first-chance? */
         if (FirstChance && ExceptionRecord->ExceptionCode != STATUS_STACK_BUFFER_OVERRUN)
         {

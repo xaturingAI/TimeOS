@@ -1,0 +1,34 @@
+# Lines the terminal session must show, in any order. From real Linux:
+# tests/linux-abi/term_host.py (busybox 1.35.0, same script), except that
+# there "tty" printed "not a tty" and the terminal was /dev/pts/2 (the
+# sandbox /dev has no node for the host pty).
+# "A || B": either line is right. "kill $!; wait $!" on a job the shell still
+# thinks is stopped gives 147 on Linux, because the process is still dying when
+# "wait" looks; TimeOS ends it inside kill(), so the shell sees it gone (143)
+# and drops the job, which also makes the next job [1] instead of [2]. Both
+# are outcomes Linux can produce.
+# "^CTERMT got-int": the trap's output and the shell's newline after a job
+# ended by Ctrl-C can come in either order, depending on whether the shell
+# learns of the job's end in the same wakeup as of its own SIGINT.
+TERMT one 42
+/dev/pts/0
+25 80
+TERMT after-ctrl-c 130
+TERMT typook
+TERMT word three
+TERMT read=[typed answer]
+TERMT got-int || ^CTERMT got-int
+TERMT bg-done
+line through cat
+TERMT cat-done
+[1]+  Stopped                    sleep 30
+TERMT stopped 148
+TERMT fg-int 130
+TERMT state T
+[1]+  Stopped (signal)           sleep 5
+TERMT state S
+TERMT killed 147 || TERMT killed 143
+[2]+  Stopped (tty input)        head -n 1 | sed "s/^/TERMT bg-read-got /" || [1]+  Stopped (tty input)        head -n 1 | sed "s/^/TERMT bg-read-got /"
+TERMT bg-read-got input for fg
+TERMT done-jobs
+TMTERM: end, exit code 7

@@ -1,0 +1,5 @@
+# Linux-side early services (mounts, /run setup, udev, syslog) hang off this
+# service as "waits-for" dependencies once the Linux personality can fork and
+# exec (compat ladder L2). Nothing is listed yet because nothing can run yet.
+
+type = internal

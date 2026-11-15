@@ -291,7 +291,7 @@ int
 rw(char *fname, struct stat *sbp, int force)
 {
 	int fd, needed_chmod, rval;
-	u_char byte;
+	u_char byte = 0;
 
 	/* Try regular files and directories. */
 	if (!S_ISREG(sbp->st_mode) && !S_ISDIR(sbp->st_mode)) {

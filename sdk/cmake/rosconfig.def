@@ -377,6 +377,167 @@ endmenu
 
 menu "Compatibility layers"
 
+config ENABLE_ABI_PERSONALITY
+    prompt "ABI personality framework"
+    type bool
+    default y
+    help
+      Build the TimeOS ABI personality framework: a per-process choice of
+      system call interface and image format. The NT personality wraps the
+      existing PE/Win32 behaviour and is always selected for PE images, so
+      enabling this does not change how Windows programs run. The framework
+      is what later lets a Linux ELF run natively as its own process.
+
+config ENABLE_TMFS
+    prompt "TimeOS native filesystem (TMFS)"
+    type bool
+    default y
+    help
+      Build TMFS, the in-memory filesystem that provides the native TimeOS
+      Layout E namespace: System, Software, Settings, Users and Devices.
+      It is independent of any ABI personality, so the native layout exists
+      even when no Linux compatibility layer is built.
+
+config ENABLE_TM_LINUX_ABI
+    prompt "Enable TimeOS Linux ABI personality (experimental)"
+    type bool
+    default n
+    depends ENABLE_ABI_PERSONALITY=y
+    depends ENABLE_TMFS=y
+    help
+      Build the TimeOS Linux ABI personality framework: provides ELF loading
+      and Linux syscall interface. This allows Linux ELF binaries to run natively
+      as their own processes. Currently minimal: only supports static ELF
+      loading, write() and exit_group() syscalls. Needed for Phase 1 step 5.
+
+config ENABLE_TM_LINUX_VDSO
+    prompt "Linux vDSO (fast clock_gettime, gettimeofday, time)"
+    type bool
+    default y
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Map a small vDSO (linux-vdso.so.1) into every Linux program and pass
+      it in AT_SYSINFO_EHDR, as Linux does. glibc and musl then read the
+      clocks without a system call. Off: programs use the system calls,
+      which give the same results. See docs/design/linux-vdso.md.
+
+config TM_LINUX_ABI_HEAP_SIZE
+    prompt "Linux ABI heap size (KiB)"
+    type string
+    default "64"
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Size of the heap for Linux processes in KiB. Larger values allow more
+      memory for glibc and dynamic linking, but consume more memory.
+
+config TM_LINUX_ABI_STACK_SIZE
+    prompt "Linux ABI stack size (KiB)"
+    type string
+    default "8"
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Size of the initial stack for Linux processes in KiB. Larger values allow
+      more stack space for application code, but consume more memory.
+
+config TM_LINUX_ABI_MAX_THREADS
+    prompt "Maximum number of Linux threads per process"
+    type string
+    default "128"
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Maximum number of threads that can be created in a Linux personality
+      process. This limits the total number of threads per process.
+
+config TM_LINUX_ABI_MAX_MMAP_AREAS
+    prompt "Maximum number of mmap regions per Linux process"
+    type string
+    default "64"
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Maximum number of distinct mmap regions that can be created per Linux
+      personality process. This limits the total number of memory mappings.
+
+config ENABLE_TM_DINIT
+    prompt "Dinit service manager (TimeOS init)"
+    type bool
+    default n
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Build Dinit and the tm-ntsession helper as static Linux x86-64
+      programs, put them in the boot image, copy them to /usr/sbin and
+      /usr/bin of the in-memory root at boot, and place the service
+      descriptions in /etc/dinit.d. Dinit is the planned TimeOS init: it supervises Linux
+      services and the NT session. It is built with the host C++ and C
+      compilers on a Linux host; on other hosts set TM_DINIT_PREBUILT_DIR to a directory
+      holding prebuilt binaries. See docs/design/dinit-init.md.
+
+config TM_INIT_MODE
+    prompt "Who starts user mode at boot"
+    type choice
+    value NT        "NT session manager only (smss.exe); Dinit is not started"
+    value COMPANION "smss.exe first, then the kernel starts Dinit beside it"
+    value DINIT     "Dinit first; its nt-session service starts smss.exe"
+    default COMPANION
+    depends ENABLE_TM_DINIT=y
+    help
+      NT: the kernel starts smss.exe as before. Dinit is in the image but
+      nothing starts it.
+      COMPANION: the kernel starts smss.exe, then starts Dinit as a Linux
+      process. If Dinit cannot start or exits, the boot continues and the
+      reason is logged.
+      DINIT: Dinit is the first user process and the boot manager. Its
+      nt-session service (tm-ntsession) asks the kernel to start smss.exe
+      and stays up for as long as the NT session does, so Dinit orders and
+      reports the NT session like any other service. If Dinit does not ask
+      within 30 seconds the kernel starts smss.exe itself, so a Dinit
+      problem cannot stop the boot. See docs/design/dinit-init.md.
+
+config TM_BUSYBOX_BINARY
+    prompt "busybox binary for the Linux root (path, empty for none)"
+    type string
+    default ""
+    depends ENABLE_TM_DINIT=y
+    help
+      Path on the build machine to a static Linux x86-64 busybox binary.
+      When set, the binary is put in the boot image, copied to /bin/busybox
+      of the in-memory root at boot, and a Dinit service (busybox-install)
+      makes the applet links (/bin/sh, /bin/ls, ...), so Linux services can
+      be shell scripts. busybox is not part of the TimeOS source tree
+      (GPL-2.0). "LinuxBase/fetch.sh busybox" downloads the official binary,
+      its source and its build configuration into one folder; the source
+      archive and configuration in the binary's folder are put into the
+      image too (\Windows\TimeOS\linux\src\busybox). Empty: no busybox
+      in the image; the Linux root then has no shell. See LinuxBase/README.md.
+      A dynamically linked busybox (LinuxBase/build-busybox-dynamic.sh)
+      also needs TM_MUSL_LOADER.
+
+config TM_LINUXBASE_ARCHIVES
+    prompt "LinuxBase packages for the Linux root (.cpio paths, ;-separated)"
+    type string
+    default ""
+    depends ENABLE_TM_DINIT=y
+    help
+      Archives made by LinuxBase/build.sh (for example coreutils, bash). Each
+      is put in the boot image (\Windows\TimeOS\linux\packages) and
+      unpacked into the in-memory root at boot, before Dinit starts:
+      directories, files, symbolic links and modes as packed. The source
+      archives found next to each one are shipped in
+      \Windows\TimeOS\linux\src\<package> (GPL). Empty: none.
+
+config TM_MUSL_LOADER
+    prompt "musl dynamic loader for the Linux root (path, empty for none)"
+    type string
+    default ""
+    depends ENABLE_TM_DINIT=y
+    help
+      Path on the build machine to musl's dynamic loader (musl's libc.so).
+      When set, it is put in the boot image and copied to
+      /lib/ld-musl-x86_64.so.1 of the in-memory root at boot, so programs
+      linked dynamically against musl run (a dynamic busybox among them).
+      musl is MIT licensed; its COPYRIGHT file is shipped next to it
+      (\Windows\TimeOS\linux\src\musl). LinuxBase/build-busybox-dynamic.sh
+      builds a dynamic busybox and gathers the loader in one folder.
+
 config ENABLE_WOW64
     prompt "WoW64 (run 32-bit x86 applications)"
     type bool

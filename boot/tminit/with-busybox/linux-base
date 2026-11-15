@@ -1,0 +1,8 @@
+# Linux-side early services. This version replaces ../dinit.d/linux-base in
+# images built with TM_BUSYBOX_BINARY set: it adds the busybox applet links,
+# so that later services can be shell scripts.
+#
+# "waits-for": if the links cannot be made the boot still goes on.
+
+type = internal
+waits-for = busybox-install

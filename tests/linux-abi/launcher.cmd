@@ -1,0 +1,135 @@
+@echo off
+set DBG=%SystemRoot%\system32\dbgprint.exe
+set D=%APPDRIVE%
+
+"%DBG%" TMTEST_BEGIN
+"%DBG%" TMTEST_CASE l0
+%D%\l0.exe one "two words"
+"%DBG%" TMTEST_RC l0 %ERRORLEVEL%
+
+"%DBG%" TMTEST_CASE l2fork
+%D%\l2fork.exe
+"%DBG%" TMTEST_RC l2fork %ERRORLEVEL%
+
+"%DBG%" TMTEST_CASE l3exec
+%D%\l3exec.exe
+"%DBG%" TMTEST_RC l3exec %ERRORLEVEL%
+
+"%DBG%" TMTEST_CASE l4signal
+%D%\l4signal.exe
+"%DBG%" TMTEST_RC l4signal %ERRORLEVEL%
+
+rem Threads: raw clone and futex, then glibc's pthread on top of them
+"%DBG%" TMTEST_CASE l5threads
+%D%\l5threads.exe
+"%DBG%" TMTEST_RC l5threads %ERRORLEVEL%
+
+"%DBG%" TMTEST_CASE l5pthread
+%D%\l5pthread.exe
+"%DBG%" TMTEST_RC l5pthread %ERRORLEVEL%
+
+if not exist %D%\busybox.exe goto bbrun
+for %%C in (
+    "echo hello from busybox"
+    "uname -a"
+    "pwd"
+    "ls /"
+    "ls -l /System"
+    "cat /etc/os-release"
+    "grep ID /etc/os-release"
+    "sed s/ID/XX/ /etc/os-release"
+    "mkdir /tmp/tmtest"
+    "cp /etc/os-release /tmp/tmtest/copy"
+    "cat /tmp/tmtest/copy"
+    "stat /System"
+    "sleep 1"
+    "ls /Devices/Hardware"
+) do (
+    "%DBG%" TMTEST_CASE busybox %%~C
+    %D%\busybox.exe %%~C
+    call "%DBG%" TMTEST_RC busybox %%ERRORLEVEL%%
+)
+
+"%DBG%" TMTEST_CASE busybox sh -c builtins
+%D%\busybox.exe sh -c "echo builtin; cd /System; pwd; echo $((6*7))"
+"%DBG%" TMTEST_RC busybox %ERRORLEVEL%
+
+:bbrun
+"%DBG%" TMTEST_CASE bbrun
+%D%\bbrun.exe
+"%DBG%" TMTEST_RC bbrun %ERRORLEVEL%
+
+rem LinuxBase packages (bash, coreutils) unpacked from the image
+"%DBG%" TMTEST_CASE pkgrun
+%D%\pkgrun.exe
+"%DBG%" TMTEST_RC pkgrun %ERRORLEVEL%
+
+rem vfork, posix_spawn, system, popen (static glibc); after bbrun, so
+rem /bin/sh is there for certain
+"%DBG%" TMTEST_CASE l6spawn
+%D%\l6spawn.exe
+"%DBG%" TMTEST_RC l6spawn %ERRORLEVEL%
+
+rem Memory mappings at 4 KB granularity, file mappings, /proc/self/maps
+"%DBG%" TMTEST_CASE l7mmap
+%D%\l7mmap.exe
+"%DBG%" TMTEST_RC l7mmap %ERRORLEVEL%
+
+rem getrandom, /dev/urandom, statx, sendfile, mremap, rseq, affinity; then
+rem AT_RANDOM of two separate programs (run.sh compares them)
+"%DBG%" TMTEST_CASE l9sys
+%D%\l9sys.exe
+"%DBG%" TMTEST_RC l9sys %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l10memfd
+%D%\l10memfd.exe
+"%DBG%" TMTEST_RC l10memfd %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l11locks
+%D%\l11locks.exe
+"%DBG%" TMTEST_RC l11locks %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l12at
+%D%\l12at.exe
+"%DBG%" TMTEST_RC l12at %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l13fixes
+%D%\l13fixes.exe
+"%DBG%" TMTEST_RC l13fixes %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l14more
+%D%\l14more.exe
+"%DBG%" TMTEST_RC l14more %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l15gaps
+%D%\l15gaps.exe
+"%DBG%" TMTEST_RC l15gaps %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l16unix
+%D%\l16unix.exe
+"%DBG%" TMTEST_RC l16unix %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l17calls
+%D%\l17calls.exe
+"%DBG%" TMTEST_RC l17calls %ERRORLEVEL%
+%D%\l9sys.exe atrandom
+%D%\l9sys.exe atrandom
+
+rem Dynamic linking with musl: PIE program, shared libraries, dlopen, then
+rem the busybox shell test with a dynamically linked busybox
+if not exist %D%\l8run.exe goto afterl8
+"%DBG%" TMTEST_CASE l8
+%D%\l8run.exe
+"%DBG%" TMTEST_RC l8 %ERRORLEVEL%
+:afterl8
+
+rem After bbrun the applets exist in /bin, so the shell can run them.
+if not exist %D%\busybox.exe goto term
+"%DBG%" TMTEST_CASE busybox sh -c external
+%D%\busybox.exe sh -c "ls /"
+"%DBG%" TMTEST_RC busybox %ERRORLEVEL%
+
+:term
+rem Interactive shell on a kernel terminal: tmterm types term_script.txt
+rem into busybox sh and logs what the terminal shows ("TMTERM| ...").
+if not exist %SystemRoot%\TimeOS\linux\rootbin\busybox goto tmfiles
+"%DBG%" TMTEST_CASE term
+%SystemRoot%\system32\tmterm.exe --script %D%\term_script.txt
+"%DBG%" TMTEST_RC term %ERRORLEVEL%
+
+:tmfiles
+"%DBG%" TMTEST_CASE tmfiles
+start "" %SystemRoot%\tmfiles.exe
+"%DBG%" TMTEST_DONE

@@ -867,8 +867,9 @@ PUBLIC KiApcInterrupt
     mov rax, PASSIVE_LEVEL
     mov cr8, rax
 
-    /* Return */
-    ExitTrap (TF_SAVE_ALL OR TF_IRQL)
+    /* Return. A kernel APC may have asked for a pass through
+     * KiInitiateUserApc before user code runs (KeTmRequestUserReturn). */
+    ExitTrap (TF_SAVE_ALL OR TF_IRQL OR TF_CHECKUSERAPC)
 .ENDP
 
 /*
@@ -1071,8 +1072,36 @@ PUBLIC KiSystemCallEntry64
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R8], r8
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R9], r9
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rcx], r10
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R10], r10
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_EFlags], r11
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp], rbp
+    /* Save RDI and RSI for Linux personality (arg0 and arg1) */
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rdi], rdi
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsi], rsi
+#ifdef ENABLE_ABI_PERSONALITY
+    /* FaultIndicator marks a Linux system call (0x4C, 0x4D) on the way out.
+     * Nothing else sets it on this path, so clear what an earlier use of this
+     * stack left there: an NT system call must never take the Linux return. */
+    mov byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], 0
+    /* Linux fork needs every user register. The callee-saved ones are not
+     * part of a syscall trap frame, so keep them in its Rbx field and its
+     * otherwise unused home slots (read by tmabi_linux_fork.c). */
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbx], rbx
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P1Home], r12
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P2Home], r13
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P3Home], r14
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P4Home], r15
+    /* A Linux syscall preserves every register except rax, rcx and r11.
+     * Kernel code is free to use xmm0-xmm5, so keep the user's values in the
+     * trap frame; the Linux return path below and fork read them back.
+     * (xmm6-xmm15 are callee-saved in the kernel and survive on their own.) */
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm0], xmm0
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm1], xmm1
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm2], xmm2
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm3], xmm3
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm4], xmm4
+    movups [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm5], xmm5
+#endif
 
     /* Store user stack pointer in the trap frame */
     mov rax, gs:[PcUserRsp]
@@ -1150,6 +1179,26 @@ GLOBAL_LABEL KiSystemServiceExit
     cmp byte ptr [rcx + ThApcState + AsUserApcPending], 0
     jz NoUserApcPending
 
+#ifdef ENABLE_ABI_PERSONALITY
+    /* A Linux system call keeps every register but rax, rcx and r11, so the
+     * frame must not be rewritten for an NT user APC below. The Linux
+     * personality only asks for this pass to deliver signals
+     * (KeTmRequestUserReturn); the result stays in the frame's Rax, which a
+     * signal frame built here may change. */
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4C)
+    je LinuxUserApcPending
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4D)
+    jne NtUserApcPending
+LinuxUserApcPending:
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax], rax
+    lea rcx, [rsp + MAX_SYSCALL_PARAM_SIZE]
+    call KiInitiateUserApc
+    mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax]
+    xor r10d, r10d
+    jmp NoUserApcPending
+NtUserApcPending:
+#endif
+
     /* Save missing regs in the trap frame */
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax], rax
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp], rbp
@@ -1188,8 +1237,17 @@ NoUserApcPending:
     mov [rcx + KTHREAD_TrapFrame], rdx
 
     /* Refresh the hidden FS base after a context switch changed the WoW64 TEB descriptor. */
+#ifdef ENABLE_ABI_PERSONALITY
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4C)
+    je SkipFsRefresh
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4D)
+    je SkipFsRefresh
+#endif
     mov dx, fs
     mov fs, dx
+#ifdef ENABLE_ABI_PERSONALITY
+SkipFsRefresh:
+#endif
 
     RESTORE_USER_DEBUG_REGISTERS rsp + MAX_SYSCALL_PARAM_SIZE
 
@@ -1202,6 +1260,12 @@ NoUserApcPending:
     jnz SystemServiceInstrumented
 
 SystemServiceInstrumentationDone:
+#ifdef ENABLE_ABI_PERSONALITY
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4C)
+    je LinuxSystemServiceReturn
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4D)
+    je LinuxSystemServiceReturn
+#endif
     /* Load user mode stack (It was copied to the trap frame) */
     mov rsp, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
 
@@ -1225,6 +1289,75 @@ SystemServiceInstrumentationDone:
 
     /* return to user mode */
     sysretq
+
+#ifdef ENABLE_ABI_PERSONALITY
+LinuxSystemServiceReturn:
+    mov r8, rax
+    mov r9, gs:[PcCurrentThread]
+    cmp byte ptr [r9 + EtAbiFsBaseValid], 0
+    je LinuxFsBaseRestored
+    mov edx, dword ptr [r9 + EtAbiFsBase + 4]
+    mov eax, dword ptr [r9 + EtAbiFsBase]
+    mov ecx, HEX(C0000100)
+    wrmsr
+LinuxFsBaseRestored:
+    mov rax, r8
+    mov rcx, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip]
+    /* 0x4D: rt_sigreturn gave a complete register set (tmabi_linux_signal.c).
+     * The callee-saved registers come from the trap frame slots the entry
+     * code uses for them, xmm6-xmm15 from the block P5 points to (non-paged,
+     * per process). mxcsr was loaded from the trap frame above. */
+    cmp byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], HEX(4D)
+    jne LinuxNoFullRestore
+    mov rbx, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbx]
+    mov rbp, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp]
+    mov r12, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P1Home]
+    mov r13, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P2Home]
+    mov r14, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P3Home]
+    mov r15, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P4Home]
+    mov r8, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_P5]
+    movups xmm6, [r8]
+    movups xmm7, [r8 + 16]
+    movups xmm8, [r8 + 32]
+    movups xmm9, [r8 + 48]
+    movups xmm10, [r8 + 64]
+    movups xmm11, [r8 + 80]
+    movups xmm12, [r8 + 96]
+    movups xmm13, [r8 + 112]
+    movups xmm14, [r8 + 128]
+    movups xmm15, [r8 + 144]
+LinuxNoFullRestore:
+    movzx r11d, byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator]
+    mov byte ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_FaultIndicator], 0
+    mov rdi, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rdi]
+    mov rsi, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsi]
+    mov rdx, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rdx]
+    mov r8, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R8]
+    mov r9, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R9]
+    mov r10, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R10]
+    movups xmm0, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm0]
+    movups xmm1, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm1]
+    movups xmm2, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm2]
+    movups xmm3, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm3]
+    movups xmm4, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm4]
+    movups xmm5, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm5]
+    /* After rt_sigreturn every register comes back, rcx and r11 included,
+     * which sysret cannot do: return through the machine frame with iretq
+     * (the entry code filled SegCs and SegSs; EFlags was cleaned by
+     * rt_sigreturn and keeps interrupts on) */
+    cmp r11b, HEX(4D)
+    je LinuxIretReturn
+    mov r11, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_EFlags]
+    mov rsp, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
+    swapgs
+    sysretq
+LinuxIretReturn:
+    mov rcx, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rcx]
+    mov r11, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R11]
+    add rsp, MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip
+    swapgs
+    iretq
+#endif
 
 SystemServiceInstrumented:
     mov rdx, [rdx + ThApcState + AsProcess]

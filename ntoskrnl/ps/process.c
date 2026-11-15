@@ -385,6 +385,8 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     PSECURITY_DESCRIPTOR SecurityDescriptor;
     SECURITY_SUBJECT_CONTEXT SubjectContext;
     BOOLEAN NeedsPeb = FALSE;
+    BOOLEAN ParentAlive = FALSE;
+    BOOLEAN EmptySpace;
     INITIAL_PEB InitialPeb;
     SECTION_IMAGE_INFORMATION ImageInformation;
 
@@ -393,6 +395,10 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     PSTRACE(PS_PROCESS_DEBUG,
             "ProcessHandle: %p Parent: %p\n", ProcessHandle, ParentProcess);
 
+
+    /* Internal request for an address space with nothing in it */
+    EmptySpace = (Flags & PSP_CREATE_FLAGS_EMPTY_ADDRESS_SPACE) != 0;
+    Flags &= ~PSP_CREATE_FLAGS_EMPTY_ADDRESS_SPACE;
 
     /* Validate flags */
     if (Flags & ~PROCESS_CREATE_FLAGS_LEGAL_MASK) return STATUS_INVALID_PARAMETER;
@@ -451,6 +457,9 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
 
     /* Clean up the Object */
     RtlZeroMemory(Process, sizeof(EPROCESS));
+#ifdef ENABLE_ABI_PERSONALITY
+    TmAbiInitializeProcess(Process, Parent);
+#endif
     Process->Machine = Parent ? PsGetProcessMachine(Parent) : IMAGE_FILE_MACHINE_NATIVE;
     Process->SequenceNumber =
         (ULONGLONG)InterlockedIncrement64(&PspProcessSequenceNumber);
@@ -508,11 +517,12 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
 
         /* Is the parent the initial process?
          * Check for NULL also, as at initialization PsInitialSystemProcess is NULL */
-        if (Parent != PsInitialSystemProcess && (Parent != NULL))
+        if (Parent != PsInitialSystemProcess && (Parent != NULL) && !EmptySpace)
         {
             /* It's not, so acquire the process rundown */
             if (ExAcquireRundownProtection(&Parent->RundownProtect))
             {
+                ParentAlive = TRUE;
                 /* If the parent has a section, use it */
                 SectionObject = Parent->SectionObject;
                 if (SectionObject) ObReferenceObject(SectionObject);
@@ -522,6 +532,16 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
             }
 
             /* If we don't have a section object */
+#ifdef ENABLE_ABI_PERSONALITY
+            /* A process of another personality (an ELF image) has no image
+             * section, and neither does its clone (Linux fork). */
+            if (!SectionObject && ParentAlive && Parent->AbiPersonality != NULL &&
+                Parent->AbiPersonality->Id != TM_ABI_ID_NT)
+            {
+                /* Nothing to do: the address space is cloned below */
+            }
+            else
+#endif
             if (!SectionObject)
             {
                 /* Then the process is in termination, so fail */
@@ -684,8 +704,9 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     }
     else if (Parent)
     {
-        /* Check if this is a child of the system process */
-        if (Parent != PsInitialSystemProcess)
+        /* Check if this is a child of the system process. A process that
+         * asked for an empty address space is set up the same way. */
+        if (Parent != PsInitialSystemProcess && !EmptySpace)
         {
             //
             // We need a PEB
@@ -1597,6 +1618,9 @@ NtCreateProcessEx(OUT PHANDLE ProcessHandle,
     PAGED_CODE();
     PSTRACE(PS_PROCESS_DEBUG,
             "ParentProcess: %p Flags: %lx\n", ParentProcess, Flags);
+
+    /* Internal flags cannot come in through the system service */
+    if (Flags & PSP_CREATE_FLAGS_EMPTY_ADDRESS_SPACE) return STATUS_INVALID_PARAMETER;
 
     /* Check if we came from user mode */
     if (PreviousMode != KernelMode)
@@ -2595,6 +2619,9 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
     SIZE_T AttributeCount = 0, i;
     SECTION_IMAGE_INFORMATION ImageInformation;
     PEPROCESS Process = NULL;
+#ifdef ENABLE_ABI_PERSONALITY
+    PTM_ABI_PERSONALITY ImagePersonality = NULL;
+#endif
     CLIENT_ID ClientId;
     INITIAL_TEB InitialTeb;
     PINITIAL_TEB Wow64InitialTebPointer = NULL;
@@ -3079,30 +3106,20 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
         goto Cleanup;
     }
 
-    /*
-     * Step 2: Create an image section from the file
-     */
-    Status = ZwCreateSection(&hSection,
-                             SECTION_ALL_ACCESS,
-                             NULL,
-                             NULL,
-                             PAGE_EXECUTE,
-                             SEC_IMAGE,
-                             hFile);
-    if (!NT_SUCCESS(Status))
+#ifdef ENABLE_ABI_PERSONALITY
+    BOOLEAN IsLinuxPersonality = FALSE;
+    PVOID LinuxStackTop = NULL;
+    
+    Status = TmAbiSelectPersonalityForImage(&CapturedImageName, &ImagePersonality);
+    if (Status == STATUS_INVALID_IMAGE_FORMAT)
     {
-        DPRINT1("NtCreateUserProcess: Failed to create section, Status=0x%lx\n", Status);
+        DPRINT1("NtCreateUserProcess: '%wZ' is not a supported image format\n",
+                &CapturedImageName);
 
-        /* Report failure at section creation stage */
         _SEH2_TRY
         {
-            CreateInfo->State = PsCreateFailOnSectionCreate;
-            if (ReturnImageHandles)
-            {
-                CreateInfo->FailSection.FileHandle = hCallerFile;
-                if (hCallerFile == hFile) hFile = NULL; /* Caller now owns this handle */
-                hCallerFile = NULL;
-            }
+            CreateInfo->State = PsCreateFailExeFormat;
+            CreateInfo->ExeFormat.DllCharacteristics = 0;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -3112,6 +3129,101 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
 
         goto Cleanup;
     }
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("NtCreateUserProcess: image probe for '%wZ' skipped, Status=0x%lx\n",
+                &CapturedImageName, Status);
+        ImagePersonality = NULL;
+        Status = STATUS_SUCCESS;
+    }
+    if (ImagePersonality == NULL)
+    {
+        /* Only default to NT if no personality was probed */
+        ImagePersonality = TmAbiGetDefaultPersonality();
+    }
+    else
+    {
+        /* We have a probed personality, use it */
+        DPRINT1("NtCreateUserProcess: '%wZ' will use the '%s' loader\n",
+                &CapturedImageName,
+                ImagePersonality->Name ? ImagePersonality->Name : "?");
+    }
+    
+    /* Check if this is a Linux personality (ELF binary) */
+    #ifdef ENABLE_TM_LINUX_ABI
+    IsLinuxPersonality = (ImagePersonality == TmAbiLinuxPersonality());
+    if (IsLinuxPersonality)
+    {
+        DPRINT1("NtCreateUserProcess: Loading ELF binary for Linux personality\n");
+    }
+    #endif
+    
+    #ifdef ENABLE_TM_LINUX_ABI
+    if (ImagePersonality != TmAbiNtPersonality() && ImagePersonality != TmAbiLinuxPersonality())
+    #else
+    if (ImagePersonality != TmAbiNtPersonality())
+    #endif
+    {
+        DPRINT1("NtCreateUserProcess: '%wZ' needs the '%s' loader, which is not available\n",
+                &CapturedImageName,
+                ImagePersonality->Name ? ImagePersonality->Name : "?");
+        Status = STATUS_NOT_IMPLEMENTED;
+        goto Cleanup;
+    }
+#endif
+
+    /*
+     * Step 2: Create an image section from the file
+     * For PE files (NT personality), we use SEC_IMAGE.
+     * For ELF files (Linux personality), we skip section creation and
+     * will call the personality's LoadImage function after process creation.
+     */
+#ifdef ENABLE_ABI_PERSONALITY
+    if (!IsLinuxPersonality)
+#endif
+    {
+        Status = ZwCreateSection(&hSection,
+                                 SECTION_ALL_ACCESS,
+                                 NULL,
+                                 NULL,
+                                 PAGE_EXECUTE,
+                                 SEC_IMAGE,
+                                 hFile);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: Failed to create section, Status=0x%lx\n", Status);
+
+            /* Report failure at section creation stage */
+            _SEH2_TRY
+            {
+                CreateInfo->State = PsCreateFailOnSectionCreate;
+                if (ReturnImageHandles)
+                {
+                    CreateInfo->FailSection.FileHandle = hCallerFile;
+                    if (hCallerFile == hFile) hFile = NULL; /* Caller now owns this handle */
+                    hCallerFile = NULL;
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+
+            goto Cleanup;
+        }
+    }
+#ifdef ENABLE_ABI_PERSONALITY
+    else
+    {
+        /* For ELF files, we don't create a section. We'll load the ELF manually. */
+        DPRINT("NtCreateUserProcess: Skipping section creation for ELF binary\n");
+        hSection = NULL;
+        /* The personality maps the image itself: start from an empty address
+         * space instead of a copy-on-write clone of the NT parent's. */
+        PspProcessFlags |= PSP_CREATE_FLAGS_EMPTY_ADDRESS_SPACE;
+    }
+#endif
 
     /*
      * Step 3: Convert process flags to internal flags
@@ -3150,32 +3262,200 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
     DPRINT("NtCreateUserProcess: Process created, handle=%p\n", hProcess);
 
     /*
-     * Step 5a: Query image information from the section AFTER process creation.
+     * Step 5a: Reference the EPROCESS object (needed for both PE and ELF loading).
      *
-     * The section has now been mapped into the new process's address space
-     * by PspCreateProcess -> MmInitializeProcessAddressSpace -> MmMapViewOfSection.
-     * The TransferAddress in SECTION_IMAGE_INFORMATION is computed from the PE
-     * header's preferred ImageBase + AddressOfEntryPoint at section creation time.
-     * If the image was relocated (mapped at a different base), we must adjust
-     * the TransferAddress accordingly.
+     * We need the EPROCESS object early so we can pass it to the personality's
+     * LoadImage function for ELF binaries, and for PE binaries we need it to
+     * get the SectionBaseAddress for transfer address adjustment.
      */
-    Status = ZwQuerySection(hSection,
-                            SectionImageInformation,
-                            &ImageInformation,
-                            sizeof(SECTION_IMAGE_INFORMATION),
-                            NULL);
+    Status = ObReferenceObjectByHandle(hProcess,
+                                       PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+                                       PsProcessType,
+                                       KernelMode,
+                                       (PVOID*)&Process,
+                                       NULL);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("NtCreateUserProcess: ZwQuerySection failed, Status=0x%lx\n", Status);
+        DPRINT1("NtCreateUserProcess: Failed to reference process: 0x%lx\n", Status);
         goto Cleanup;
     }
 
+#ifdef ENABLE_ABI_PERSONALITY
+    TmAbiSetProcessPersonality(Process, ImagePersonality);
+#endif
+
     /*
-     * Step 5b: Get PEB address and SectionBaseAddress from the newly created process.
+     * Step 5b: Load the image and get entry point information.
      *
-     * Reference the EPROCESS to get SectionBaseAddress. If the image was
-     * relocated (mapped at a different address than the PE header's preferred
-     * ImageBase), we must adjust TransferAddress to reflect the actual base.
+     * For PE files (NT personality), the section has been mapped and we query
+     * the image information from it.
+     * For ELF files (Linux personality), we need to call the personality's
+     * LoadImage function to parse and map the ELF segments.
+     */
+#ifdef ENABLE_ABI_PERSONALITY
+    if (IsLinuxPersonality)
+    {
+        /* For ELF binaries, call the personality's LoadImage function */
+        TM_ABI_LOAD_CONTEXT LoadContext = {0};
+        PVOID ElfBuffer = NULL;
+        SIZE_T ElfSize = 0;
+        IO_STATUS_BLOCK IoStatus;
+        
+        DPRINT("NtCreateUserProcess: Loading ELF binary via Linux personality\n");
+        
+        /* Read the entire ELF file into memory */
+        FILE_STANDARD_INFORMATION ElfStandardInfo;
+        Status = ZwQueryInformationFile(hFile,
+                                        &IoStatus,
+                                        &ElfStandardInfo,
+                                        sizeof(ElfStandardInfo),
+                                        FileStandardInformation);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: Failed to query ELF file size: 0x%lx\n", Status);
+            goto Cleanup;
+        }
+        if (ElfStandardInfo.EndOfFile.QuadPart <= 0 ||
+            ElfStandardInfo.EndOfFile.QuadPart > 256 * 1024 * 1024)
+        {
+            Status = STATUS_INVALID_IMAGE_FORMAT;
+            goto Cleanup;
+        }
+        ElfSize = (SIZE_T)ElfStandardInfo.EndOfFile.QuadPart;
+        
+        ElfBuffer = ExAllocatePoolWithTag(PagedPool, ElfSize, 'FLEL');
+        if (!ElfBuffer)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Cleanup;
+        }
+        
+        LARGE_INTEGER Offset = {0};
+        Status = ZwReadFile(hFile,
+                            NULL,
+                            NULL,
+                            NULL,
+                            &IoStatus,
+                            ElfBuffer,
+                            (ULONG)ElfSize,
+                            &Offset,
+                            NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: Failed to read ELF file: 0x%lx\n", Status);
+            ExFreePoolWithTag(ElfBuffer, 'FLEL');
+            goto Cleanup;
+        }
+        
+        /* Set up load context */
+        LoadContext.Process = Process;
+        LoadContext.FileHandle = hFile;
+        LoadContext.ImageBase = ElfBuffer;
+        LoadContext.ImageSize = ElfSize;
+        LoadContext.EntryPoint = NULL;
+        
+        /* Call the personality's LoadImage function */
+        Status = ImagePersonality->LoadImage(&LoadContext);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: LoadImage failed: 0x%lx\n", Status);
+            ExFreePoolWithTag(ElfBuffer, 'FLEL');
+            goto Cleanup;
+        }
+        
+        /* Store the entry point and image base */
+        ImageInformation.TransferAddress = LoadContext.EntryPoint;
+        Process->SectionBaseAddress = LoadContext.ImageBase;
+        
+        DPRINT("NtCreateUserProcess: ELF loaded, entry=0x%p, base=0x%p\n",
+               LoadContext.EntryPoint, LoadContext.ImageBase);
+        
+        /* Free the ELF buffer - the segments have been mapped */
+        ExFreePoolWithTag(ElfBuffer, 'FLEL');
+        
+        /* Call the personality's Exec function to set up the Linux stack */
+        TM_ABI_EXEC_CONTEXT ExecContext = {0};
+        UNICODE_STRING LinuxCommandLine = {0};
+        ExecContext.Process = Process;
+        ExecContext.ImagePath = &CapturedImageName;
+
+        if (ProcessParameters != NULL)
+        {
+            _SEH2_TRY
+            {
+                UNICODE_STRING UserLine;
+                PWCHAR UserBuffer;
+
+                if (PreviousMode != KernelMode)
+                {
+                    ProbeForRead(ProcessParameters, sizeof(RTL_USER_PROCESS_PARAMETERS), sizeof(ULONG));
+                }
+                UserLine = ProcessParameters->CommandLine;
+                UserBuffer = UserLine.Buffer;
+                if (!(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+                {
+                    UserBuffer = (PWCHAR)((ULONG_PTR)ProcessParameters + (ULONG_PTR)UserBuffer);
+                }
+                if (UserLine.Length != 0 && UserLine.Length <= 0x8000 && !(UserLine.Length & 1))
+                {
+                    if (PreviousMode != KernelMode)
+                    {
+                        ProbeForRead(UserBuffer, UserLine.Length, sizeof(WCHAR));
+                    }
+                    LinuxCommandLine.Buffer = ExAllocatePoolWithTag(PagedPool, UserLine.Length, 'lCmT');
+                    if (LinuxCommandLine.Buffer != NULL)
+                    {
+                        RtlCopyMemory(LinuxCommandLine.Buffer, UserBuffer, UserLine.Length);
+                        LinuxCommandLine.Length = UserLine.Length;
+                        LinuxCommandLine.MaximumLength = UserLine.Length;
+                    }
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                LinuxCommandLine.Length = 0;
+            }
+            _SEH2_END;
+        }
+        ExecContext.CommandLine = &LinuxCommandLine;
+        
+        Status = ImagePersonality->Exec(&ExecContext);
+        if (LinuxCommandLine.Buffer != NULL)
+        {
+            ExFreePoolWithTag(LinuxCommandLine.Buffer, 'lCmT');
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: Exec failed for ELF: 0x%lx\n", Status);
+            goto Cleanup;
+        }
+        
+        LinuxStackTop = ((PTM_LINUX_PROCESS_DATA)Process->AbiProcessData)->StackTop;
+        DPRINT("NtCreateUserProcess: Linux stack set up successfully\n");
+    }
+    else
+#endif
+    {
+        /* For PE files, query image information from the section */
+        Status = ZwQuerySection(hSection,
+                                SectionImageInformation,
+                                &ImageInformation,
+                                sizeof(SECTION_IMAGE_INFORMATION),
+                                NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: ZwQuerySection failed, Status=0x%lx\n", Status);
+            goto Cleanup;
+        }
+    }
+
+    /*
+     * Step 5c: Get PEB address and adjust TransferAddress if needed.
+     *
+     * For PE files, the TransferAddress from ZwQuerySection is:
+     * PreferredImageBase + AddressOfEntryPoint.
+     * If the image was relocated (mapped at a different base), we must
+     * adjust TransferAddress to reflect the actual base.
      */
     Status = ZwQueryInformationProcess(hProcess,
                                        ProcessBasicInformation,
@@ -3188,147 +3468,125 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
         goto Cleanup;
     }
 
-    /*
-     * Get the actual section base address from the EPROCESS.
-     * The TransferAddress from ZwQuerySection is: PreferredImageBase + AddressOfEntryPoint.
-     * If the image was relocated, we need: ActualImageBase + AddressOfEntryPoint.
-     * Compute: ActualTransfer = TransferAddress + (ActualBase - PreferredBase)
-     */
-    Status = ObReferenceObjectByHandle(hProcess,
-                                       PROCESS_QUERY_INFORMATION,
-                                       PsProcessType,
-                                       KernelMode,
-                                       (PVOID*)&Process,
-                                       NULL);
-    if (NT_SUCCESS(Status))
+    if (TokenHandle)
     {
-        PVOID ActualBase = Process->SectionBaseAddress;
+        Status = PspSetProcessSessionFromToken(Process, TokenHandle);
+        if (NT_SUCCESS(Status))
+            Status = PspSetPrimaryToken(Process, TokenHandle, NULL, TRUE);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("NtCreateUserProcess: PspSetPrimaryToken failed, Status=0x%lx\n", Status);
+            ObDereferenceObject(Process);
+            Process = NULL;
+            goto Cleanup;
+        }
+    }
 
-        if (TokenHandle)
+    if (BnoIsolationPresent)
+    {
+        Status = PspApplyBnoIsolation(Process,
+                                      &BnoPrefix,
+                                      BnoIsolation.IsolationEnabled);
+        if (!NT_SUCCESS(Status))
         {
-            Status = PspSetProcessSessionFromToken(Process, TokenHandle);
-            if (NT_SUCCESS(Status))
-                Status = PspSetPrimaryToken(Process, TokenHandle, NULL, TRUE);
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("NtCreateUserProcess: PspSetPrimaryToken failed, Status=0x%lx\n", Status);
-                ObDereferenceObject(Process);
-                Process = NULL;
-                goto Cleanup;
-            }
+            ObDereferenceObject(Process);
+            Process = NULL;
+            goto Cleanup;
         }
+    }
 
-        if (BnoIsolationPresent)
-        {
-            Status = PspApplyBnoIsolation(Process,
-                                          &BnoPrefix,
-                                          BnoIsolation.IsolationEnabled);
-            if (!NT_SUCCESS(Status))
-            {
-                ObDereferenceObject(Process);
-                Process = NULL;
-                goto Cleanup;
-            }
-        }
-
-        PspLockMitigationPolicy();
-        PspApplyCreationMitigations(Process, MitigationOptions, MitigationOptionsCount);
-        if (ChildPolicyPresent)
-        {
-            PspStoreMitigationPolicy(Process, PSP_CHILD_PROCESS_POLICY,
-                                     (ChildPolicy & PSP_CHILD_PROCESS_RESTRICTED) ? 1 : 0);
-        }
-        PspUnlockMitigationPolicy();
-        if (ComponentFilterPresent)
-        {
-            WriteULongRelease(&Process->DisabledComponentFlags, ComponentFilter);
-        }
-        if (AllAppPackagesPolicy & PSP_ALL_APPLICATION_PACKAGES_OPT_OUT)
-        {
-            PTOKEN LowBoxToken = PsReferencePrimaryToken(Process);
+    PspLockMitigationPolicy();
+    PspApplyCreationMitigations(Process, MitigationOptions, MitigationOptionsCount);
+    if (ChildPolicyPresent)
+    {
+        PspStoreMitigationPolicy(Process, PSP_CHILD_PROCESS_POLICY,
+                                 (ChildPolicy & PSP_CHILD_PROCESS_RESTRICTED) ? 1 : 0);
+    }
+    PspUnlockMitigationPolicy();
+    if (ComponentFilterPresent)
+    {
+        WriteULongRelease(&Process->DisabledComponentFlags, ComponentFilter);
+    }
+    if (AllAppPackagesPolicy & PSP_ALL_APPLICATION_PACKAGES_OPT_OUT)
+    {
+        PTOKEN LowBoxToken = PsReferencePrimaryToken(Process);
             if (LowBoxToken->LowBoxInfo)
                 ((PSEP_LOWBOX_INFO)LowBoxToken->LowBoxInfo)->Flags |= SEP_LOWBOX_LPAC;
             ObFastDereferenceObject(&Process->Token, LowBoxToken);
         }
 
 #ifdef WOW64_SUPPORTED
-        if (ImageInformation.Machine == IMAGE_FILE_MACHINE_I386)
-        {
-            Status = PspInitializeWow64Process(Process, &ImageInformation);
-            if (!NT_SUCCESS(Status))
-            {
-                ObDereferenceObject(Process);
-                Process = NULL;
-                goto Cleanup;
-            }
-            Wow64Peb = Process->WoW64Process->Peb;
-        }
-#endif
-
-        DPRINT("NtCreateUserProcess: TransferAddress=%p, SectionBaseAddress=%p\n",
-               ImageInformation.TransferAddress, ActualBase);
-
-        if (ActualBase && ImageInformation.TransferAddress)
-        {
-            /*
-             * Compute the RVA of the entry point from the original TransferAddress.
-             * TransferAddress = PreferredBase + EntryPointRVA
-             * We need: ActualBase + EntryPointRVA
-             *
-             * Use SECTION_IMAGE_INFORMATION to get the preferred base indirectly:
-             * We can query it from the image headers at the actual base, but since
-             * we are in the parent process context, we need to work with what we have.
-             *
-             * The SectionBaseAddress IS the actual mapped base. The difference
-             * between the preferred base (from PE header) and actual base gives us
-             * the relocation delta. If the image mapped at preferred base, delta = 0.
-             *
-             * For now, get the preferred ImageBase from the section object.
-             */
-            PSECTION SectionObject;
-            Status = ObReferenceObjectByHandle(hSection,
-                                               SECTION_QUERY,
-                                               MmSectionObjectType,
-                                               KernelMode,
-                                               (PVOID*)&SectionObject,
-                                               NULL);
-            if (NT_SUCCESS(Status))
-            {
-#ifdef NVS
-                PVOID PreferredBase = MmGetImageBaseForSection(SectionObject);
-#else
-                PMM_IMAGE_SECTION_OBJECT ImageSectionObject =
-                    (PMM_IMAGE_SECTION_OBJECT)SectionObject->Segment;
-                PVOID PreferredBase = ImageSectionObject->BasedAddress;
-#endif
-                LONG_PTR Delta = (LONG_PTR)ActualBase - (LONG_PTR)PreferredBase;
-
-                DPRINT("NtCreateUserProcess: PreferredBase=%p, ActualBase=%p, Delta=%p\n",
-                       PreferredBase, ActualBase, (PVOID)Delta);
-
-                if (Delta != 0)
-                {
-                    /* Image was relocated; adjust TransferAddress */
-                    ImageInformation.TransferAddress =
-                        (PVOID)((LONG_PTR)ImageInformation.TransferAddress + Delta);
-
-                    DPRINT("NtCreateUserProcess: Adjusted TransferAddress=%p\n",
-                            ImageInformation.TransferAddress);
-                }
-
-                ObDereferenceObject(SectionObject);
-            }
-            Status = STATUS_SUCCESS; /* Don't fail if section query fails */
-        }
-
-        ObDereferenceObject(Process);
-        Process = NULL;
-    }
-    else
+    if (ImageInformation.Machine == IMAGE_FILE_MACHINE_I386)
     {
-        DPRINT1("NtCreateUserProcess: Failed to reference process, Status=0x%lx\n", Status);
-        goto Cleanup;
+        Status = PspInitializeWow64Process(Process, &ImageInformation);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Process);
+            Process = NULL;
+            goto Cleanup;
+        }
+        Wow64Peb = Process->WoW64Process->Peb;
     }
+#endif
+
+    DPRINT("NtCreateUserProcess: TransferAddress=%p, SectionBaseAddress=%p\n",
+           ImageInformation.TransferAddress, Process->SectionBaseAddress);
+
+    if (!IsLinuxPersonality && Process->SectionBaseAddress && ImageInformation.TransferAddress)
+    {
+        /*
+         * Compute the RVA of the entry point from the original TransferAddress.
+         * TransferAddress = PreferredBase + EntryPointRVA
+         * We need: ActualBase + EntryPointRVA
+         *
+         * Use SECTION_IMAGE_INFORMATION to get the preferred base indirectly:
+         * We can query it from the image headers at the actual base, but since
+         * we are in the parent process context, we need to work with what we have.
+         *
+         * The SectionBaseAddress IS the actual mapped base. The difference
+         * between the preferred base (from PE header) and actual base gives us
+         * the relocation delta. If the image mapped at preferred base, delta = 0.
+         *
+         * For now, get the preferred ImageBase from the section object.
+         */
+        PSECTION SectionObject;
+        Status = ObReferenceObjectByHandle(hSection,
+                                           SECTION_QUERY,
+                                           MmSectionObjectType,
+                                           KernelMode,
+                                           (PVOID*)&SectionObject,
+                                           NULL);
+        if (NT_SUCCESS(Status))
+        {
+#ifdef NVS
+            PVOID PreferredBase = MmGetImageBaseForSection(SectionObject);
+#else
+            PMM_IMAGE_SECTION_OBJECT ImageSectionObject =
+                (PMM_IMAGE_SECTION_OBJECT)SectionObject->Segment;
+            PVOID PreferredBase = ImageSectionObject->BasedAddress;
+#endif
+            LONG_PTR Delta = (LONG_PTR)Process->SectionBaseAddress - (LONG_PTR)PreferredBase;
+
+            DPRINT("NtCreateUserProcess: PreferredBase=%p, ActualBase=%p, Delta=%p\n",
+                   PreferredBase, Process->SectionBaseAddress, (PVOID)Delta);
+
+            if (Delta != 0)
+            {
+                /* Image was relocated; adjust TransferAddress */
+                ImageInformation.TransferAddress =
+                    (PVOID)((LONG_PTR)ImageInformation.TransferAddress + Delta);
+
+                DPRINT("NtCreateUserProcess: Adjusted TransferAddress=%p\n",
+                        ImageInformation.TransferAddress);
+            }
+
+            ObDereferenceObject(SectionObject);
+        }
+        Status = STATUS_SUCCESS; /* Don't fail if section query fails */
+    }
+
+    ObDereferenceObject(Process);
+    Process = NULL;
 
     /*
      * Step 6: Write process parameters into the new process's address space.
@@ -3507,6 +3765,16 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
     }
     else
 #endif
+#ifdef ENABLE_ABI_PERSONALITY
+    if (IsLinuxPersonality)
+    {
+        /* Linux personality: stack is already allocated in TmAbiLinuxExec */
+        /* Initialize InitialTeb to indicate no NT stack was allocated */
+        RtlZeroMemory(&InitialTeb, sizeof(InitialTeb));
+        DPRINT("NtCreateUserProcess: Skipping NT stack allocation for Linux personality\n");
+    }
+    else
+#endif
     {
         Status = PspAllocateUserStack(hProcess, 0, ImageInformation.MaximumStackSize, ImageInformation.CommittedStackSize, MM_USER_STACK_GUARD_PAGES * PAGE_SIZE, &InitialTeb);
         if (!NT_SUCCESS(Status)) goto Cleanup;
@@ -3519,9 +3787,25 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
 #ifdef _M_AMD64
     /* AMD64: Set up initial context for the thread */
     ThreadContext.Rip = (ULONG64)ImageInformation.TransferAddress;
-    ThreadContext.Rsp = ((ULONG64)InitialTeb.StackBase - 2 * sizeof(PVOID)) & ~15ULL;
+    
+#if defined(ENABLE_ABI_PERSONALITY) && defined(ENABLE_TM_LINUX_ABI)
+    if (IsLinuxPersonality && LinuxStackTop != NULL)
+    {
+        /* Linux personality: use Linux stack, don't set Windows-specific registers */
+        ThreadContext.Rsp = (ULONG64)LinuxStackTop + 5 * sizeof(PVOID);
+        ThreadContext.Rcx = 0;  /* Linux doesn't pass PEB in RCX */
+        DPRINT("NtCreateUserProcess: Linux thread context: RIP=0x%p, RSP=0x%p\n",
+               ThreadContext.Rip, ThreadContext.Rsp);
+    }
+    else
+#endif
+    {
+        /* NT personality: use NT stack and pass PEB in RCX */
+        ThreadContext.Rsp = ((ULONG64)InitialTeb.StackBase - 2 * sizeof(PVOID)) & ~15ULL;
+        ThreadContext.Rcx = (ULONG64)ProcessBasicInfo.PebBaseAddress;
+    }
+    
     ThreadContext.EFlags = EFLAGS_INTERRUPT_MASK;
-    ThreadContext.Rcx = (ULONG64)ProcessBasicInfo.PebBaseAddress;
 
     /* Set user-mode segments */
     ThreadContext.SegCs = KGDT64_R3_CODE | RPL_MASK;
@@ -3616,6 +3900,12 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
         /* Fill the CreateInfo success output */
         CreateInfo->State = PsCreateSuccess;
         CreateInfo->SuccessState.OutputFlags = 0;
+#if defined(ENABLE_ABI_PERSONALITY) && defined(ENABLE_TM_LINUX_ABI)
+        if (IsLinuxPersonality)
+        {
+            CreateInfo->SuccessState.OutputFlags |= PS_CREATE_OUTPUT_TM_FOREIGN_ABI;
+        }
+#endif
         CreateInfo->SuccessState.FileHandle = hCallerFile;
         CreateInfo->SuccessState.SectionHandle = ReturnImageHandles ? hSection : NULL;
         CreateInfo->SuccessState.UserProcessParametersNative = (ULONGLONG)(ULONG_PTR)NativeProcessParameters;

@@ -104,6 +104,20 @@ KiInitializeContextThread(IN PKTHREAD Thread,
         /* Make sure, we have control registers, disable debug registers */
         ASSERT((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL);
         ContextFlags = Context->ContextFlags & ~(CONTEXT_DEBUG_REGISTERS | CONTEXT_FLOATING_POINT);
+#ifdef ENABLE_ABI_PERSONALITY
+        {
+            /* A Linux thread created by fork continues with the parent's
+             * SSE registers, so its xmm values come from the context too
+             * (the first return to user mode loads them from the frames). */
+            PEPROCESS ThreadProcess = CONTAINING_RECORD(Thread->ApcState.Process, EPROCESS, Pcb);
+
+            if (ThreadProcess->AbiPersonality != NULL &&
+                ThreadProcess->AbiPersonality->Id == TM_ABI_ID_LINUX)
+            {
+                ContextFlags |= Context->ContextFlags & CONTEXT_FLOATING_POINT;
+            }
+        }
+#endif
 
         /* Setup the Trap Frame */
         TrapFrame = &InitFrame->TrapFrame;
@@ -236,6 +250,16 @@ KiSwapContextResume(
     {
         __asm__ __volatile__("mov %0, %%ax\n\tmov %%ax, %%fs" :: "i"(KGDT64_R3_CMTEB | RPL_MASK) : "ax", "memory");
     }
+#ifdef ENABLE_TM_LINUX_ABI
+    {
+        PETHREAD NewEThread = (PETHREAD)NewThread;
+
+        if (NewEThread->AbiFsBaseValid)
+        {
+            __writemsr(MSR_FS_BASE, NewEThread->AbiFsBase);
+        }
+    }
+#endif
 
     /* Increase context switch count */
     Pcr->Prcb.KeContextSwitches++;

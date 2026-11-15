@@ -682,6 +682,114 @@ VmPlaceholders(void)
     WorldDestroy(&World);
 }
 
+static void
+VmCheckPiece(PMI_ADDRESS_SPACE Space, ULONG64 Base, ULONG64 Size, ULONG64 AllocationBase, ULONG State,
+             ULONG Protect)
+{
+    MI_MEMORY_INFORMATION Info;
+
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(Space, Base, &Info)));
+    CHECK(Info.BaseAddress == Base);
+    CHECK(Info.AllocationBase == AllocationBase);
+    CHECK(Info.RegionSize == Size);
+    CHECK(Info.State == State);
+    if (State == MI_MEM_COMMIT)
+        CHECK(Info.Protect == Protect);
+}
+
+static void
+VmLinuxMappingSequences(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE Space, Child;
+    ULONG64 Arena = 0, A, B, Size;
+    NTSTATUS Status;
+    ULONG Old, i;
+
+    WorldCreate(&World, 512, 2, 100000);
+    World.Machine.StrictTlb = TRUE;
+    ProcessCreate(&World, &Space);
+    ProcessCreate(&World, &Child);
+    WorldAttach(&World, 0, &Space);
+    WorldAttach(&World, 1, &Child);
+
+    CHECK(NT_SUCCESS(Alloc(&Space, &Arena, 4 * KB64, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                           MI_PROT_NOACCESS)));
+    VmCheckPiece(&Space, Arena, 4 * KB64, Arena, MI_MEM_RESERVE, 0);
+
+    A = Arena + PAGE_SIZE;
+    CHECK(NT_SUCCESS(Free(&Space, A, 3 * PAGE_SIZE, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    CHECK(NT_SUCCESS(Alloc(&Space, &A, 3 * PAGE_SIZE, MI_MEM_RESERVE | MI_MEM_COMMIT | MI_MEM_REPLACE_PLACEHOLDER,
+                           MI_PROT_READWRITE)));
+    CHECK(A == Arena + PAGE_SIZE);
+    VmCheckPiece(&Space, Arena, PAGE_SIZE, Arena, MI_MEM_RESERVE, 0);
+    VmCheckPiece(&Space, A, 3 * PAGE_SIZE, A, MI_MEM_COMMIT, MI_PROT_READWRITE);
+    VmCheckPiece(&Space, A + 3 * PAGE_SIZE, 4 * KB64 - 4 * PAGE_SIZE, A + 3 * PAGE_SIZE, MI_MEM_RESERVE, 0);
+
+    B = Arena + KB64 - PAGE_SIZE;
+    CHECK(NT_SUCCESS(Free(&Space, B, 2 * PAGE_SIZE, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    CHECK(NT_SUCCESS(Alloc(&Space, &B, 2 * PAGE_SIZE, MI_MEM_RESERVE | MI_MEM_COMMIT | MI_MEM_REPLACE_PLACEHOLDER,
+                           MI_PROT_READWRITE)));
+    CHECK(B == Arena + KB64 - PAGE_SIZE);
+    VmCheckPiece(&Space, A + 3 * PAGE_SIZE, B - (A + 3 * PAGE_SIZE), A + 3 * PAGE_SIZE, MI_MEM_RESERVE, 0);
+    VmCheckPiece(&Space, B, 2 * PAGE_SIZE, B, MI_MEM_COMMIT, MI_PROT_READWRITE);
+
+    for (i = 0; i < 3; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, A + i * PAGE_SIZE, 0xA0 + i)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, B, 0xB0)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, B + PAGE_SIZE, 0xB1)));
+
+    CHECK(NT_SUCCESS(Protect(&Space, A + PAGE_SIZE, PAGE_SIZE, MI_PROT_READONLY, &Old)));
+    CHECK(Old == MI_PROT_READWRITE);
+    VmCheckPiece(&Space, A, PAGE_SIZE, A, MI_MEM_COMMIT, MI_PROT_READWRITE);
+    VmCheckPiece(&Space, A + PAGE_SIZE, PAGE_SIZE, A, MI_MEM_COMMIT, MI_PROT_READONLY);
+    VmCheckPiece(&Space, A + 2 * PAGE_SIZE, PAGE_SIZE, A, MI_MEM_COMMIT, MI_PROT_READWRITE);
+    CHECK(!NT_SUCCESS(UserWrite64(&World, 0, A + PAGE_SIZE, 1)));
+    CHECK(UserRead64(&World, 0, A + PAGE_SIZE, &Status) == 0xA1 && NT_SUCCESS(Status));
+
+    CHECK(NT_SUCCESS(Free(&Space, A + 2 * PAGE_SIZE, PAGE_SIZE, MI_MEM_DECOMMIT)));
+    VmCheckPiece(&Space, A + 2 * PAGE_SIZE, PAGE_SIZE, A, MI_MEM_RESERVE, 0);
+    UserRead64(&World, 0, A + 2 * PAGE_SIZE, &Status);
+    CHECK(!NT_SUCCESS(Status));
+    Size = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &(ULONG64){ A + 2 * PAGE_SIZE }, &Size, MI_MEM_COMMIT,
+                                             MI_PROT_READWRITE)));
+    CHECK(UserRead64(&World, 0, A + 2 * PAGE_SIZE, &Status) == 0 && NT_SUCCESS(Status));
+    CHECK(MI_ATOMIC_READ64(&Space.CommittedPages) == 5);
+
+    CHECK(NT_SUCCESS(MiCloneAddressSpace(&Space, &Child)));
+    VmCheckPiece(&Child, Arena, PAGE_SIZE, Arena, MI_MEM_RESERVE, 0);
+    VmCheckPiece(&Child, A + PAGE_SIZE, PAGE_SIZE, A, MI_MEM_COMMIT, MI_PROT_READONLY);
+    VmCheckPiece(&Child, B, 2 * PAGE_SIZE, B, MI_MEM_COMMIT, MI_PROT_READWRITE);
+    CHECK(UserRead64(&World, 1, A, &Status) == 0xA0 && NT_SUCCESS(Status));
+    CHECK(UserRead64(&World, 1, B + PAGE_SIZE, &Status) == 0xB1 && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 1, A, 0xC0)));
+    CHECK(UserRead64(&World, 0, A, &Status) == 0xA0);
+
+    CHECK(NT_SUCCESS(Free(&Child, B, 2 * PAGE_SIZE, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    CHECK(NT_SUCCESS(Free(&Child, A + 3 * PAGE_SIZE, 4 * KB64 - 4 * PAGE_SIZE,
+                          MI_MEM_RELEASE | MI_MEM_COALESCE_PLACEHOLDERS)));
+    VmCheckPiece(&Child, A + 3 * PAGE_SIZE, 4 * KB64 - 4 * PAGE_SIZE, A + 3 * PAGE_SIZE, MI_MEM_RESERVE, 0);
+    CHECK(UserRead64(&World, 0, B + PAGE_SIZE, &Status) == 0xB1 && NT_SUCCESS(Status));
+    VmCheckPiece(&Space, B, 2 * PAGE_SIZE, B, MI_MEM_COMMIT, MI_PROT_READWRITE);
+
+    CHECK(NT_SUCCESS(Free(&Space, B, 2 * PAGE_SIZE, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    CHECK(NT_SUCCESS(Free(&Space, A, 3 * PAGE_SIZE, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    CHECK(MI_ATOMIC_READ64(&Space.CommittedPages) == 0);
+    CHECK(NT_SUCCESS(Free(&Space, Arena, 4 * KB64, MI_MEM_RELEASE | MI_MEM_COALESCE_PLACEHOLDERS)));
+    VmCheckPiece(&Space, Arena, 4 * KB64, Arena, MI_MEM_RESERVE, 0);
+    CHECK(Space.VadRoot.NodeCount == 1);
+    CHECK(NT_SUCCESS(Free(&Space, Arena, 0, MI_MEM_RELEASE)));
+    CHECK(Space.VadRoot.NodeCount == 0);
+
+    WorldAttach(&World, 0, NULL);
+    WorldAttach(&World, 1, NULL);
+    ProcessDestroy(&World, &Child);
+    ProcessDestroy(&World, &Space);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
 static ULONG64
 VmGetWatch(PMI_ADDRESS_SPACE Space, ULONG64 Base, ULONG64 Size, BOOLEAN Reset, ULONG64 *Addresses, ULONG64 Capacity,
            NTSTATUS *Status)
@@ -995,6 +1103,7 @@ TestVm(void)
     VmMemCommitAndLimits();
     VmAddressRequirements();
     VmPlaceholders();
+    VmLinuxMappingSequences();
     VmWriteWatch();
     VmExecutableWriteTrackingReset();
     VmWorkingSetEx();

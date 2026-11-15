@@ -72,6 +72,10 @@ PspUserThreadStartup(IN PKSTART_ROUTINE StartRoutine,
         KeRaiseIrql(APC_LEVEL, &OldIrql);
 
         /* Queue the User APC */
+#ifdef ENABLE_ABI_PERSONALITY
+        if (PsGetCurrentProcess()->AbiPersonality == NULL ||
+            PsGetCurrentProcess()->AbiPersonality->Id != TM_ABI_ID_LINUX)
+#endif
         PspArchInitializeUserThreadStartup(KeGetExceptionFrame(&Thread->Tcb),
                                            KeGetTrapFrame(&Thread->Tcb));
 
@@ -261,6 +265,12 @@ PspCreateThread(OUT PHANDLE ThreadHandle,
 
     /* Zero the Object entirely */
     RtlZeroMemory(Thread, sizeof(ETHREAD));
+
+#if defined(ENABLE_ABI_PERSONALITY) && defined(_M_AMD64)
+    /* A new thread starts with its process's personality FS base (TLS) */
+    Thread->AbiFsBase = Process->AbiFsBase;
+    Thread->AbiFsBaseValid = Process->AbiFsBaseValid;
+#endif
 
     /* Initialize rundown protection */
     ExInitializeRundownProtection(&Thread->RundownProtect);

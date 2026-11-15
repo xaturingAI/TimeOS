@@ -233,6 +233,8 @@ typedef struct _PS_BNO_ISOLATION_PARAMETERS
 //
 // PS_CREATE_INFO - input/output structure for NtCreateUserProcess
 //
+#define PS_CREATE_OUTPUT_TM_FOREIGN_ABI 0x80000000
+
 typedef struct _PS_CREATE_INFO
 {
     SIZE_T Size;
@@ -292,6 +294,9 @@ typedef struct _PS_CREATE_INFO
         {
             union
             {
+                /* TimeOS: PS_CREATE_OUTPUT_TM_FOREIGN_ABI (bit 31) is set when
+                 * the new process belongs to a non-NT ABI personality (for
+                 * example a Linux ELF image). Such a process has no PEB. */
                 ULONG OutputFlags;
                 struct
                 {
@@ -1847,6 +1852,17 @@ typedef struct _ETHREAD
     CHAR Win32kPriorityFloor;
     volatile LONG DynamicCodeOptOut;
 #endif
+
+    /* TimeOS ABI personality framework, appended so that no existing field
+     * offset moves (docs/design/linux-threads.md). AbiThreadData is private
+     * to the process's personality. AbiFsBase is the thread's user FS base
+     * (Linux TLS), loaded on every return to user mode when valid; a new
+     * thread starts with its process's AbiFsBase. */
+    PVOID AbiThreadData;
+#ifdef _M_AMD64
+    ULONG64 AbiFsBase;
+    UCHAR AbiFsBaseValid;
+#endif
 } ETHREAD;
 
 #if defined(_M_ARM64) && (NTDDI_VERSION >= NTDDI_WIN10)
@@ -2415,10 +2431,21 @@ typedef struct _EPROCESS
     PVOID LdtInformation;
     PVOID VdmObjects;
 #endif
+
+    /* TimeOS ABI personality framework. Appended so that no existing field
+     * offset moves; see docs/design/abi-personality.md. AbiPersonality is
+     * never NULL on a fully created process (it defaults to the NT
+     * personality). AbiProcessData is private to that personality. */
+    struct _TM_ABI_PERSONALITY *AbiPersonality;
+    PVOID AbiProcessData;
+#ifdef _M_AMD64
+    ULONG64 AbiFsBase;
+    UCHAR AbiFsBaseValid;
+#endif
 } EPROCESS;
 
 #if defined(_M_ARM64) && !defined(__ASSEMBLER__)
-C_ASSERT(sizeof(EPROCESS) == 0x900);
+C_ASSERT(sizeof(EPROCESS) == 0x8E0);
 C_ASSERT(FIELD_OFFSET(EPROCESS, Pcb) == 0x000);
 C_ASSERT(FIELD_OFFSET(EPROCESS, ProcessLock) == 0x1B8);
 C_ASSERT(FIELD_OFFSET(EPROCESS, UniqueProcessId) == 0x1C0);
@@ -2579,6 +2606,8 @@ C_ASSERT(FIELD_OFFSET(EPROCESS, SupervisorSvmData) == 0x8B0);
 C_ASSERT(FIELD_OFFSET(EPROCESS, NetworkCounters) == 0x8B8);
 C_ASSERT(FIELD_OFFSET(EPROCESS, Execution) == 0x8C0);
 C_ASSERT(FIELD_OFFSET(EPROCESS, ThreadIndexTable) == 0x8C8);
+C_ASSERT(FIELD_OFFSET(EPROCESS, AbiPersonality) == 0x8D0);
+C_ASSERT(FIELD_OFFSET(EPROCESS, AbiProcessData) == 0x8D8);
 #endif
 
 //

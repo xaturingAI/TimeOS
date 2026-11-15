@@ -1,0 +1,732 @@
+/*
+ * PROJECT:         TimeOS
+ * LICENSE:         GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * FILE:            ntoskrnl/tmfs/tmfs.h
+ * PURPOSE:         TimeOS In-Memory Filesystem (tmpfs-style) for Linux personality
+ * PROGRAMMER:      TimeOS contributors
+ */
+
+#ifndef _TMFS_H_
+#define _TMFS_H_
+
+#include <ntoskrnl.h>
+
+/* Filesystem magic number */
+#define TMFS_MAGIC 0x544D4653  /* "TMFS" */
+
+/* Forward declarations */
+typedef struct _TMFS_SUPERBLOCK TMFS_SUPERBLOCK, *PTMFS_SUPERBLOCK;
+typedef struct _TMFS_INODE TMFS_INODE, *PTMFS_INODE;
+typedef struct _TMFS_DENTRY TMFS_DENTRY, *PTMFS_DENTRY;
+typedef struct _TMFS_FILE TMFS_FILE, *PTMFS_FILE;
+
+/* File types */
+typedef enum _TMFS_FILE_TYPE {
+    TMFS_FILE_REGULAR = 0,
+    TMFS_FILE_DIRECTORY = 1,
+    TMFS_FILE_SYMLINK = 2,
+    TMFS_FILE_CHARDEV = 3,
+    TMFS_FILE_BLOCKDEV = 4,
+    TMFS_FILE_FIFO = 5,
+    TMFS_FILE_SOCKET = 6
+} TMFS_FILE_TYPE;
+
+/* Device types for special device files */
+typedef enum _TMFS_DEV_TYPE {
+    TMFS_DEV_NULL = 0,
+    TMFS_DEV_ZERO = 1,
+    TMFS_DEV_URANDOM = 2,
+    TMFS_DEV_TTY = 3,
+    TMFS_DEV_PTMX = 4,      /* PTY master multiplexer */
+    TMFS_DEV_PTS = 5,       /* PTY slave */
+    TMFS_DEV_TMINIT = 6     /* /dev/tminit: TimeOS init control (tmabi_init.c) */
+} TMFS_DEV_TYPE;
+
+/* PTY (Pseudo-Terminal) structures */
+
+/* Termios structure - POSIX terminal I/O */
+typedef struct _TERMIO {
+    ULONG c_iflag;  /* Input mode flags */
+    ULONG c_oflag;  /* Output mode flags */
+    ULONG c_cflag;  /* Control mode flags */
+    ULONG c_lflag;  /* Local mode flags */
+    UCHAR c_cc[32]; /* Control characters */
+} TERMIO, *PTERMIO;
+
+/* Input mode flags (c_iflag) */
+#define IGNBRK  0000001  /* Ignore BREAK condition */
+#define BRKINT  0000002  /* Map BREAK to SIGINT */
+#define IGNPAR  0000004  /* Ignore parity errors */
+#define PARMRK  0000010  /* Mark parity errors */
+#define INPCK   0000020  /* Enable input parity check */
+#define ISTRIP  0000040  /* Strip character to 7 bits */
+#define INLCR   0000100  /* Map NL to CR on input */
+#define IGNCR   0000200  /* Ignore CR */
+#define ICRNL   0000400  /* Map CR to NL on input */
+#define IUCLC   0001000  /* Map upper to lower case */
+#define IXON    0002000  /* Enable start/stop output control */
+#define IXANY   0004000  /* Any character restarts output */
+#define IXOFF   0010000  /* Enable start/stop input control */
+#define IMAXBEL 0020000  /* Ring bell when input queue full */
+#define IUTF8   0040000  /* Input is UTF-8 */
+
+/* Output mode flags (c_oflag) */
+#define OPOST   0000001  /* Post-process output */
+#define OLCUC   0000002  /* Map lower to upper case */
+#define ONLCR   0000004  /* Map NL to CR-NL on output */
+#define OCRNL   0000010  /* Map CR to NL on output */
+#define ONOCR   0000020  /* No CR output at column 0 */
+#define ONLRET  0000040  /* NL performs CR function */
+#define OFILL   0000100  /* Use fill characters for delay */
+#define OFDEL   0000200  /* Fill is DEL, else NUL */
+#define NLDLY   0000400  /* NL delay mask */
+#define NL0     0000000  /* NL delay type 0 */
+#define NL1     0000400  /* NL delay type 1 */
+#define CRDLY   0003000  /* CR delay mask */
+#define CR0     0000000  /* CR delay type 0 */
+#define CR1     0001000  /* CR delay type 1 */
+#define CR2     0002000  /* CR delay type 2 */
+#define CR3     0003000  /* CR delay type 3 */
+#define TABDLY  0014000  /* Horizontal tab delay mask */
+#define TAB0    0000000  /* Horizontal tab delay type 0 */
+#define TAB1    0004000  /* Horizontal tab delay type 1 */
+#define TAB2    0010000  /* Horizontal tab delay type 2 */
+#define TAB3    0014000  /* Expand tabs to spaces */
+#define BSDLY   0020000  /* Backspace delay mask */
+#define BS0     0000000  /* Backspace delay type 0 */
+#define BS1     0020000  /* Backspace delay type 1 */
+#define VTDLY   0040000  /* Vertical tab delay mask */
+#define VT0     0000000  /* Vertical tab delay type 0 */
+#define VT1     0040000  /* Vertical tab delay type 1 */
+#define FFDLY   0100000  /* Form feed delay mask */
+#define FF0     0000000  /* Form feed delay type 0 */
+#define FF1     0100000  /* Form feed delay type 1 */
+
+/* Control mode flags (c_cflag) */
+#define CSIZE   0000060  /* Character size mask */
+#define CS5     0000000  /* 5 bits */
+#define CS6     0000020  /* 6 bits */
+#define CS7     0000040  /* 7 bits */
+#define CS8     0000060  /* 8 bits */
+#define CSTOPB  0000100  /* Send 2 stop bits */
+#define CREAD   0000200  /* Enable receiver */
+#define PARENB  0000400  /* Parity enable */
+#define PARODD  0001000  /* Odd parity */
+#define HUPCL   0002000  /* Hang up on last close */
+#define CLOCAL  0004000  /* Ignore modem status lines */
+#define CBAUD   0010017  /* Baud speed mask */
+#define CBAUDEX 0010000  /* Extra baud speed mask */
+#define B0      0000000  /* Hang up */
+#define B50     0000001  /* 50 baud */
+#define B75     0000002  /* 75 baud */
+#define B110    0000003  /* 110 baud */
+#define B134    0000004  /* 134.5 baud */
+#define B150    0000005  /* 150 baud */
+#define B200    0000006  /* 200 baud */
+#define B300    0000007  /* 300 baud */
+#define B600    0000010  /* 600 baud */
+#define B1200   0000011  /* 1200 baud */
+#define B1800   0000012  /* 1800 baud */
+#define B2400   0000013  /* 2400 baud */
+#define B4800   0000014  /* 4800 baud */
+#define B9600   0000015  /* 9600 baud */
+#define B19200  0000016  /* 19200 baud */
+#define B38400  0000017  /* 38400 baud */
+#define B57600  0010001  /* 57600 baud */
+#define B115200 0010002  /* 115200 baud */
+#define B230400 0010003  /* 230400 baud */
+#define B460800 0010004  /* 460800 baud */
+#define B500000 0010005  /* 500000 baud */
+#define B576000 0010006  /* 576000 baud */
+#define B921600 0010007  /* 921600 baud */
+#define B1000000 0010010 /* 1000000 baud */
+#define B1152000 0010011 /* 1152000 baud */
+#define B1500000 0010012 /* 1500000 baud */
+#define B2000000 0010013 /* 2000000 baud */
+#define B2500000 0010014 /* 2500000 baud */
+#define B3000000 0010015 /* 3000000 baud */
+#define B3500000 0010016 /* 3500000 baud */
+#define B4000000 0010017 /* 4000000 baud */
+
+/* Local mode flags (c_lflag) */
+#define ISIG    0000001  /* Enable signals */
+#define ICANON  0000002  /* Canonical mode */
+#define XCASE   0000004  /* Canonical upper/lower presentation */
+#define ECHO    0000010  /* Echo input */
+#define ECHOE   0000020  /* Echo erase character as BS-SP-BS */
+#define ECHOK   0000040  /* Echo NL after line kill */
+#define ECHONL  0000100  /* Echo NL even if ECHO is off */
+#define NOFLSH  0000200  /* Disable flush after interrupt */
+#define TOSTOP  0000400  /* Send SIGTTOU for background output */
+#define ECHOCTL 0001000  /* Echo control characters as ^X */
+#define ECHOPRT 0002000  /* Visual erase mode for hardcopy */
+#define ECHOKE  0004000  /* BS-SP-BS entire line on line kill */
+#define FLUSHO  0010000  /* Output being flushed */
+#define PENDIN  0040000  /* Retype pending input */
+#define IEXTEN  0100000  /* Enable extended input processing */
+
+/* Control character indices */
+#define VINTR    0  /* Interrupt (^C) */
+#define VQUIT    1  /* Quit (^\) */
+#define VERASE   2  /* Erase (DEL) */
+#define VKILL    3  /* Kill (^U) */
+#define VEOF     4  /* EOF (^D) */
+#define VTIME    5  /* Timeout (deciseconds) */
+#define VMIN     6  /* Minimum characters */
+#define VSWTC    7  /* Switch */
+#define VSTART   8  /* Start (^Q) */
+#define VSTOP    9  /* Stop (^S) */
+#define VSUSP   10  /* Suspend (^Z) */
+#define VEOL    11  /* EOL */
+#define VREPRINT 12 /* Reprint (^R) */
+#define VDISCARD 13 /* Discard (^O) */
+#define VWERASE 14  /* Word erase (^W) */
+#define VLNEXT  15  /* Literal next (^V) */
+#define VEOL2   16  /* EOL2 */
+
+/* Default terminal settings */
+#define TERMIOS_DEFAULT_IFLAG (ICRNL | IXON)
+#define TERMIOS_DEFAULT_OFLAG (OPOST | ONLCR)
+#define TERMIOS_DEFAULT_CFLAG (CS8 | CREAD | CLOCAL)
+#define TERMIOS_DEFAULT_LFLAG (ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN)
+
+typedef struct _TMFS_PTY_PAIR {
+    ULONG PtyIndex;              /* PTY number (0, 1, 2, ...) */
+    PTMFS_FILE MasterFile;       /* Master side (/dev/ptmx) */
+    PTMFS_FILE SlaveFile;        /* Slave side (/dev/pts/N) */
+    
+    /* Terminal line discipline state */
+    TERMIO Termios;              /* Terminal I/O settings */
+    
+    /* Line discipline buffers */
+    PUCHAR CanonicalBuffer;      /* Canonical mode input buffer */
+    ULONG CanonicalBufferPos;    /* Current position in canonical buffer */
+    ULONG CanonicalBufferSize;   /* Size of canonical buffer */
+    
+    /* Input buffer for slave side */
+    PVOID InputBuffer;
+    ULONG InputBufferSize;
+    ULONG InputBufferPos;
+    ULONG InputBufferWritePos;   /* Write position for circular buffer */
+    
+    /* Output buffer for master side */
+    PVOID OutputBuffer;
+    ULONG OutputBufferSize;
+    ULONG OutputBufferPos;
+    ULONG OutputBufferWritePos;  /* Write position for circular buffer */
+    
+    /* Flow control state */
+    BOOLEAN InputStopped;        /* Input is stopped (XOFF received) */
+    BOOLEAN OutputStopped;       /* Output is stopped (XOFF sent) */
+    
+    /* Window size */
+    USHORT WindowRows;
+    USHORT WindowCols;
+    
+    /* Process group for job control */
+    ULONG ProcessGroupId;
+    ULONG SessionId;
+    
+    /* Synchronization */
+    FAST_MUTEX Lock;
+    KEVENT InputEvent;           /* Signaled when input available */
+    KEVENT OutputEvent;          /* Signaled when output available */
+    
+    LIST_ENTRY ListEntry;        /* Link in global PTY list */
+} TMFS_PTY_PAIR, *PTMFS_PTY_PAIR;
+
+/* Inode structure */
+struct _TMFS_INODE {
+    ULONG InodeNumber;
+    TMFS_FILE_TYPE FileType;
+    ULONG Mode;           /* POSIX mode (permissions) */
+    ULONG Uid;
+    ULONG Gid;
+    ULONG Nlink;
+    ULONG Size;
+    ULONG Atime;          /* Access time */
+    ULONG Mtime;          /* Modification time */
+    ULONG Ctime;          /* Change time */
+    
+    /* For regular files: data buffer */
+    PVOID Data;
+    ULONG DataSize;
+    ULONG DataCapacity;
+    PVOID Section;
+    ULONG Seals;
+    BOOLEAN Memfd;
+    BOOLEAN Linkable;
+
+    /* Extended attributes (tmfs_xattr.c) */
+    PVOID Xattrs;
+    ULONG XattrBytes;
+    
+    /* For device files */
+    TMFS_DEV_TYPE DevType;
+    
+    /* For symlinks */
+    PCHAR SymlinkTarget;
+    
+    /* Reference count */
+    LONG RefCount;
+    
+    /* Lock for synchronization */
+    FAST_MUTEX Lock;
+    
+    /* Link in superblock's inode list */
+    LIST_ENTRY ListEntry;
+    
+    /* Back-reference to superblock */
+    PTMFS_SUPERBLOCK Superblock;
+};
+
+#define TMFS_SEAL_SEAL          0x0001
+#define TMFS_SEAL_SHRINK        0x0002
+#define TMFS_SEAL_GROW          0x0004
+#define TMFS_SEAL_WRITE         0x0008
+#define TMFS_SEAL_FUTURE_WRITE  0x0010
+#define TMFS_STATUS_SEALED      STATUS_MEDIA_WRITE_PROTECTED
+#define TMFS_STATUS_INTERRUPTED STATUS_CANCELLED
+
+/* Directory entry structure */
+struct _TMFS_DENTRY {
+    PCHAR Name;
+    ULONG NameLength;
+    PTMFS_INODE Inode;
+    PTMFS_DENTRY Parent;
+    
+    /* For directories: list of children */
+    LIST_ENTRY Children;
+    LIST_ENTRY Sibling;    /* Link in parent's children list */
+
+    /* Order in which names were added to directories, filesystem-wide.
+     * A directory listing remembers the last one it returned, so entries
+     * removed or added between two getdents calls do not upset it. */
+    ULONG64 Sequence;
+    
+    /* Reference count */
+    LONG RefCount;
+    
+    /* Lock for synchronization */
+    FAST_MUTEX Lock;
+};
+
+/* Superblock structure */
+struct _TMFS_SUPERBLOCK {
+    ULONG Magic;
+    ULONG BlockSize;
+    ULONG MaxInodes;
+    ULONG NextInodeNumber;
+    PTMFS_DENTRY Root;
+    
+    /* Global inode list */
+    LIST_ENTRY InodeList;
+    LONG InodeCount;
+    
+    /* Lock for synchronization */
+    FAST_MUTEX Lock;
+};
+
+/* File structure (open file description) */
+struct _TMFS_FILE {
+    PTMFS_INODE Inode;
+    PTMFS_DENTRY Dentry;
+    ULONG Flags;          /* O_RDONLY, O_WRONLY, O_RDWR, etc. */
+    ULONG64 Offset;       /* Current file offset */
+    
+    /* For directories: Sequence of the last entry a listing returned
+     * (DirCurrent is no longer used: it pointed into the list and dangled
+     * when that entry was removed) */
+    PLIST_ENTRY DirCurrent;
+    ULONG64 DirSequence;
+    
+    /* For pipes */
+    BOOLEAN IsPipeReadEnd;
+    BOOLEAN IsPipeWriteEnd;
+    PVOID PipeBuffer;
+    
+    /* For PTY devices */
+    BOOLEAN IsPtyMaster;
+    BOOLEAN IsPtySlave;
+    PVOID PtyContext;     /* Points to TMFS_PTY_PAIR */
+
+    /* For objects owned by an ABI personality (epoll, timerfd, signalfd,
+     * sockets). TMFS only stores them and calls SpecialClose when the last
+     * reference goes away. SpecialType 0 means an ordinary file. */
+    ULONG SpecialType;
+    PVOID SpecialContext;
+    VOID (*SpecialClose)(struct _TMFS_FILE *File);
+    
+    /* Reference count */
+    LONG RefCount;
+};
+
+/* Pipe operations */
+NTSTATUS TmfsCreatePipe(
+    _Out_ PTMFS_FILE *ReadFile,
+    _Out_ PTMFS_FILE *WriteFile,
+    _In_ ULONG Flags);
+
+NTSTATUS TmfsReadPipe(
+    _In_ PTMFS_FILE File,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsPipeSize(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG NewSize,
+    _Out_ PULONG Size);
+
+NTSTATUS TmfsWritePipe(
+    _In_ PTMFS_FILE File,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesWritten);
+
+ULONG TmfsPipePollEvents(
+    _In_ PTMFS_FILE File);
+
+#define TMFS_PIPE_PEEK      0x1
+#define TMFS_PIPE_NONBLOCK  0x2
+
+NTSTATUS TmfsReadPipeEx(
+    _In_ PTMFS_FILE File,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Options,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsWritePipeEx(
+    _In_ PTMFS_FILE File,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Options,
+    _Out_ PULONG BytesWritten);
+
+VOID TmfsPipeDiscard(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Count);
+
+NTSTATUS TmfsPipeToPipe(
+    _In_ PTMFS_FILE In,
+    _In_ PTMFS_FILE Out,
+    _In_ ULONG Length,
+    _In_ ULONG Options,
+    _Out_ PULONG Moved);
+
+VOID TmfsClosePipeEnd(
+    _In_ PTMFS_FILE File);
+
+/* Filesystem globals */
+extern PTMFS_SUPERBLOCK TmfsGlobalSuperblock;
+
+/* Initialization/Cleanup */
+NTSTATUS TmfsInitialize(VOID);
+VOID TmfsCleanup(VOID);
+
+/* Superblock operations */
+PTMFS_SUPERBLOCK TmfsGetSuperblock(VOID);
+
+/* Inode operations */
+PTMFS_INODE TmfsCreateInode(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ TMFS_FILE_TYPE FileType,
+    _In_ ULONG Mode);
+
+VOID TmfsDestroyInode(
+    _In_ PTMFS_INODE Inode);
+
+PTMFS_INODE TmfsReferenceInode(
+    _In_ PTMFS_INODE Inode);
+
+VOID TmfsDereferenceInode(
+    _In_ PTMFS_INODE Inode);
+
+/* Dentry operations */
+PTMFS_DENTRY TmfsCreateDentry(
+    _In_ PCHAR Name,
+    _In_ ULONG NameLength,
+    _In_ PTMFS_INODE Inode,
+    _In_opt_ PTMFS_DENTRY Parent);
+
+VOID TmfsDestroyDentry(
+    _In_ PTMFS_DENTRY Dentry);
+
+PTMFS_DENTRY TmfsLookupDentry(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PCHAR Name,
+    _In_ ULONG NameLength);
+
+NTSTATUS TmfsAddDentry(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PTMFS_DENTRY Child);
+
+NTSTATUS TmfsRemoveDentry(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PTMFS_DENTRY Child);
+
+PTMFS_DENTRY TmfsReferenceDentry(
+    _In_ PTMFS_DENTRY Dentry);
+
+VOID TmfsDereferenceDentry(
+    _In_ PTMFS_DENTRY Dentry);
+
+NTSTATUS TmfsCreateFile(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PCHAR Name,
+    _In_ ULONG NameLength,
+    _In_ ULONG Mode,
+    _Out_ PTMFS_DENTRY *NewDentry);
+
+/* File operations */
+NTSTATUS TmfsOpenFile(
+    _In_ PTMFS_DENTRY Dentry,
+    _In_ ULONG Flags,
+    _Out_ PTMFS_FILE *File);
+
+VOID TmfsCloseFile(
+    _In_ PTMFS_FILE File);
+
+VOID TmfsReferenceFile(
+    _In_ PTMFS_FILE File);
+
+NTSTATUS TmfsFdTableCreate(_Out_ PVOID *Table);
+PTMFS_FILE TmfsFdTableGetFile(_In_opt_ PVOID Table, _In_ ULONG Fd);
+NTSTATUS TmfsFdTableClone(_In_ PVOID Source, _Out_ PVOID *Table);
+VOID TmfsFdTableDestroy(_In_opt_ PVOID Table);
+VOID TmfsFdTableCloseOnExec(_In_opt_ PVOID Table);
+NTSTATUS TmfsFdTableInstall(_In_ PVOID Table, _In_ PTMFS_FILE File, _In_ ULONG Fd);
+NTSTATUS TmfsInitializeFdTable(VOID);
+NTSTATUS TmfsAllocateFd(_In_ PTMFS_FILE File, _In_ ULONG Flags, _Out_ PULONG Fd);
+NTSTATUS TmfsAllocateFdFrom(_In_ PTMFS_FILE File, _In_ ULONG Flags,
+                            _In_ ULONG MinFd, _Out_ PULONG Fd);
+NTSTATUS TmfsAllocateFdAt(_In_ PTMFS_FILE File, _In_ ULONG Flags,
+                          _In_ ULONG DesiredFd, _Out_ PULONG Fd);
+NTSTATUS TmfsFreeFd(_In_ ULONG Fd);
+PTMFS_FILE TmfsGetFileFromFd(_In_ ULONG Fd);
+NTSTATUS TmfsGetFdFlags(_In_ ULONG Fd, _Out_ PULONG Flags);
+NTSTATUS TmfsSetFdFlags(_In_ ULONG Fd, _In_ ULONG Flags);
+NTSTATUS TmfsCopyFdTable(_In_ PEPROCESS ChildProcess);
+VOID TmfsCleanupFdTable(VOID);
+
+NTSTATUS TmfsReadFile(
+    _In_ PTMFS_FILE File,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsWriteFile(
+    _In_ PTMFS_FILE File,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesWritten);
+
+NTSTATUS TmfsSeekFile(
+    _In_ PTMFS_FILE File,
+    _In_ LONG64 Offset,
+    _In_ ULONG Origin,
+    _Out_ PULONG64 NewOffset);
+
+/* Directory operations */
+NTSTATUS TmfsOpenDirectory(
+    _In_ PTMFS_DENTRY Dentry,
+    _Out_ PTMFS_FILE *DirFile);
+
+NTSTATUS TmfsReadDirectory(
+    _In_ PTMFS_FILE DirFile,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsCreateDirectory(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PCHAR Name,
+    _In_ ULONG NameLength,
+    _In_ ULONG Mode,
+    _Out_ PTMFS_DENTRY *NewDentry);
+
+NTSTATUS TmfsRemoveDirectory(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PTMFS_DENTRY Child);
+
+/* Inode operations */
+NTSTATUS TmfsUnlinkFile(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PTMFS_DENTRY Child);
+
+NTSTATUS TmfsRenameFile(
+    _In_ PTMFS_DENTRY OldParent,
+    _In_ PTMFS_DENTRY OldChild,
+    _In_ PTMFS_DENTRY NewParent,
+    _In_ PCHAR NewName,
+    _In_ ULONG NewNameLength);
+
+NTSTATUS TmfsExchangeEntries(
+    _In_ PTMFS_DENTRY ParentA,
+    _In_ PTMFS_DENTRY A,
+    _In_ PTMFS_DENTRY ParentB,
+    _In_ PTMFS_DENTRY B);
+
+NTSTATUS TmfsSetMode(
+    _In_ PTMFS_INODE Inode,
+    _In_ ULONG Mode);
+
+NTSTATUS TmfsSetOwner(
+    _In_ PTMFS_INODE Inode,
+    _In_ ULONG Uid,
+    _In_ ULONG Gid);
+
+NTSTATUS TmfsTruncateFile(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG64 NewSize);
+
+NTSTATUS NTAPI MmTmExtendSection(_In_ PVOID SectionObject, _In_ ULONG64 NewSize);
+
+NTSTATUS TmfsReserveLocked(
+    _Inout_ PTMFS_INODE Inode,
+    _In_ ULONG64 Capacity);
+
+NTSTATUS TmfsGetFileSection(
+    _Inout_ PTMFS_INODE Inode,
+    _In_ ULONG64 MinimumCapacity,
+    _Out_ PVOID *Section);
+
+/* Device file operations */
+NTSTATUS TmfsCreateDeviceNode(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PCHAR Name,
+    _In_ TMFS_DEV_TYPE DevType,
+    _In_ ULONG Mode);
+
+NTSTATUS TmfsReadDevice(
+    _In_ PTMFS_FILE File,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsWriteDevice(
+    _In_ PTMFS_FILE File,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesWritten);
+
+/* PTY (Pseudo-Terminal) operations */
+NTSTATUS TmfsCreatePtyPair(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY PtsDir,
+    _Out_ PTMFS_PTY_PAIR *PtyPair);
+
+NTSTATUS TmfsOpenPtyMaster(
+    _In_ PTMFS_FILE MasterFile,
+    _Out_ PTMFS_PTY_PAIR *PtyPair);
+
+NTSTATUS TmfsOpenPtySlave(
+    _In_ PTMFS_FILE SlaveFile,
+    _Out_ PTMFS_PTY_PAIR *PtyPair);
+
+NTSTATUS TmfsReadPty(
+    _In_ PTMFS_FILE File,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead);
+
+NTSTATUS TmfsWritePty(
+    _In_ PTMFS_FILE File,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesWritten);
+
+VOID TmfsClosePty(
+    _In_ PTMFS_FILE File);
+
+NTSTATUS TmfsPtyIoctl(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Request,
+    _In_ PVOID Argp,
+    _Out_ PULONG Result);
+
+/* Directory structure creation */
+NTSTATUS
+NTAPI
+TmfsRegisterDevice(VOID);
+
+NTSTATUS TmfsCreateProcFilesystem(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY Root);
+
+NTSTATUS TmfsCreateProcPidDirectory(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY ProcDir,
+    _In_ PEPROCESS Process);
+
+NTSTATUS TmfsCreateDevDirectory(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY DevicesDir);
+
+NTSTATUS TmfsCreateLinuxLibraryPaths(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY Root);
+
+NTSTATUS TmfsCreateLinuxRuntimeDirectories(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY Root);
+
+NTSTATUS TmfsCreateStandardDirectories(
+    _In_ PTMFS_SUPERBLOCK Superblock,
+    _In_ PTMFS_DENTRY Root);
+
+/* Path resolution */
+/* Called when a regular file whose inode has a non-zero DevType is opened,
+ * so its owner can bring the content up to date (/proc/<pid>/stat). */
+typedef VOID (NTAPI *PTMFS_OPEN_REFRESH_HOOK)(_In_ PTMFS_DENTRY Dentry);
+extern PTMFS_OPEN_REFRESH_HOOK TmfsOpenRefreshHook;
+PTMFS_INODE TmfsFindInode(_In_ ULONG64 InodeNumber);
+
+#define TMFS_XATTR_CREATE   1
+#define TMFS_XATTR_REPLACE  2
+NTSTATUS TmfsXattrSet(_In_ PTMFS_INODE Inode, _In_ PCSTR Name, _In_reads_bytes_(ValueSize) PVOID Value,
+                      _In_ ULONG ValueSize, _In_ ULONG Flags);
+NTSTATUS TmfsXattrGet(_In_ PTMFS_INODE Inode, _In_ PCSTR Name, _Out_writes_bytes_opt_(Size) PVOID Buffer,
+                      _In_ ULONG Size, _Out_ PULONG ValueSize);
+NTSTATUS TmfsXattrList(_In_ PTMFS_INODE Inode, _Out_writes_bytes_opt_(Size) PCHAR Buffer, _In_ ULONG Size,
+                       _Out_ PULONG Needed);
+NTSTATUS TmfsXattrRemove(_In_ PTMFS_INODE Inode, _In_ PCSTR Name);
+VOID TmfsXattrFreeAll(_In_ PTMFS_INODE Inode);
+typedef VOID (NTAPI *PTMFS_FD_RELEASE_HOOK)(_In_ PVOID Table, _In_ PTMFS_FILE File);
+typedef VOID (NTAPI *PTMFS_FILE_FINAL_HOOK)(_In_ PTMFS_FILE File);
+extern PTMFS_FD_RELEASE_HOOK TmfsFdReleaseHook;
+extern PTMFS_FILE_FINAL_HOOK TmfsFileFinalHook;
+extern PTMFS_FILE_FINAL_HOOK TmfsNotifyCloseHook;
+
+#define TMFS_LOOKUP_NOFOLLOW    0x00000001  /* do not follow a symbolic link as the last component */
+
+NTSTATUS TmfsLookupPathAnsi(
+    _In_ PTMFS_DENTRY Base,
+    _In_ PCSTR Path,
+    _In_ ULONG Flags,
+    _Out_ PTMFS_DENTRY *Dentry);
+
+NTSTATUS TmfsLookupPath(
+    _In_ PTMFS_DENTRY Root,
+    _In_ PUNICODE_STRING Path,
+    _Out_ PTMFS_DENTRY *Dentry);
+
+NTSTATUS TmfsCreatePath(
+    _In_ PTMFS_DENTRY Root,
+    _In_ PUNICODE_STRING Path,
+    _In_ TMFS_FILE_TYPE FileType,
+    _In_ ULONG Mode,
+    _Out_ PTMFS_DENTRY *Dentry);
+
+/* Helper functions */
+NTSTATUS TmfsUnicodeToAnsi(
+    _In_ PUNICODE_STRING Unicode,
+    _Out_ PCHAR *Ansi,
+    _Out_ PULONG AnsiLength);
+
+VOID TmfsFreeAnsi(
+    _In_ PCHAR Ansi);
+
+#endif /* _TMFS_H_ */

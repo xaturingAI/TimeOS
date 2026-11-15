@@ -3128,6 +3128,26 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         goto Failure;
     }
 
+    /* TimeOS: a process of another ABI personality (a Linux ELF image) has
+     * no PEB, no Win32 console and is not a client of the Windows subsystem.
+     * Give the caller its handles and let it run; skip everything below that
+     * prepares a Win32 process. */
+    if (CreateInfo.State == PsCreateSuccess &&
+        (CreateInfo.SuccessState.OutputFlags & PS_CREATE_OUTPUT_TM_FOREIGN_ABI))
+    {
+        LocalPriorityClass = *PriorityClass;
+        if (LocalPriorityClass.PriorityClass)
+        {
+            NtSetInformationProcess(ProcessHandle, ProcessPriorityClass, &LocalPriorityClass, sizeof(LocalPriorityClass));
+        }
+        if (JobHandle)
+        {
+            Status = NtAssignProcessToJobObject(JobHandle, ProcessHandle);
+            if (!NT_SUCCESS(Status)) goto Failure;
+        }
+        goto ForeignAbiDone;
+    }
+
     if (CreateInfo.State != PsCreateSuccess || !CreateInfo.SuccessState.PebAddressNative ||
         (ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 &&
          SharedUserData->NativeProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL &&
@@ -3196,6 +3216,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         if (!NT_SUCCESS(Status)) goto Failure;
     }
 
+ForeignAbiDone:
     if (!(CreationFlags & CREATE_SUSPENDED)) NtResumeThread(ThreadHandle, &ResumeCount);
     ProcessInformation->hProcess = ProcessHandle;
     ProcessInformation->hThread = ThreadHandle;
@@ -4163,6 +4184,38 @@ StartScan:
                 Result = FALSE;
                 goto Quickie;
             }
+        }
+    }
+
+    if ((Status == STATUS_INVALID_IMAGE_NOT_MZ || Status == STATUS_INVALID_IMAGE_FORMAT) &&
+        FileHandle != NULL)
+    {
+        UCHAR Magic[4];
+        IO_STATUS_BLOCK MagicIo;
+        LARGE_INTEGER MagicOffset;
+
+        NTSTATUS MagicStatus;
+
+        MagicOffset.QuadPart = 0;
+        RtlZeroMemory(Magic, sizeof(Magic));
+        MagicIo.Information = 0;
+        MagicStatus = NtReadFile(FileHandle, NULL, NULL, NULL, &MagicIo,
+                                 Magic, sizeof(Magic), &MagicOffset, NULL);
+        DPRINT("ELF probe: read %lx, %Iu bytes\n", MagicStatus, MagicIo.Information);
+        if (NT_SUCCESS(MagicStatus) &&
+            MagicIo.Information == sizeof(Magic) &&
+            Magic[0] == 0x7F && Magic[1] == 'E' && Magic[2] == 'L' && Magic[3] == 'F')
+        {
+            Result = BasepCreateUserProcess(hUserToken, TokenHandle, JobHandle, &PathName,
+                                            lpApplicationName, lpCommandLine, lpEnvironment,
+                                            lpCurrentDirectory, &StartupInfo,
+                                            dwCreationFlags | NoWindow, bInheritHandles,
+                                            lpProcessAttributes, lpThreadAttributes,
+                                            ParameterFlags, Flags, ParentProcess,
+                                            InheritHandleList, InheritHandleCount,
+                                            &PriorityClass, &ExtendedAttributes,
+                                            lpProcessInformation);
+            goto Quickie;
         }
     }
 

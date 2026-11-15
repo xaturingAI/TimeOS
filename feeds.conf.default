@@ -25,3 +25,7 @@ src-git felix86 https://github.com/OFFTKP/felix86.git;26.10
 # Pinned to a release tag. Only dxilconv is built; the host TableGen build of a
 # Linux host still configures SPIR-V, so its two submodules are checked out.
 src-git dxc https://github.com/microsoft/DirectXShaderCompiler.git;v1.10.2605.37 external/SPIRV-Headers,external/SPIRV-Tools
+
+# Dinit, the TimeOS init (Apache-2.0). Pinned to a release tag and built
+# unmodified; the TimeOS build configuration is boot/tminit/mconfig.TimeOS.
+src-git dinit https://github.com/davmac314/dinit.git;v0.23.0

@@ -1,0 +1,126 @@
+diff -ru a/tmfs_dentry.c b/tmfs_dentry.c
+--- a/tmfs_dentry.c	2026-11-04 04:50:12.781818779 +0000
++++ b/tmfs_dentry.c	2026-11-04 04:50:12.783773877 +0000
+@@ -418,14 +418,3 @@
+     
+     return STATUS_SUCCESS;
+ }
+-{
+-    if (Inode == NULL)
+-    {
+-        return;
+-    }
+-    
+-    if (InterlockedDecrement(&Inode->RefCount) == 0)
+-    {
+-        TmfsDestroyInode(Inode);
+-    }
+-}
+diff -ru a/tmfs_path.c b/tmfs_path.c
+--- a/tmfs_path.c	2026-11-04 04:50:12.781974574 +0000
++++ b/tmfs_path.c	2026-11-04 04:50:12.783975281 +0000
+@@ -29,12 +29,9 @@
+         return STATUS_INVALID_PARAMETER;
+     }
+     
+-    /* Calculate required size */
+-    Status = RtlUnicodeStringToAnsiSize(Unicode, AnsiLength, TRUE);
+-    if (!NT_SUCCESS(Status))
+-    {
+-        return Status;
+-    }
++    /* Calculate required size (RtlUnicodeStringToAnsiSize takes one argument and
++     * returns the size including the terminating NUL) */
++    *AnsiLength = RtlUnicodeStringToAnsiSize(Unicode);
+     
+     /* Allocate buffer */
+     *Ansi = ExAllocatePoolWithTag(NonPagedPool, *AnsiLength + 1, 'AfmT');
+@@ -238,23 +235,3 @@
+     
+     return STATUS_SUCCESS;
+ }
+-
+-/*
+- * TmfsDereferenceDentry
+- * 
+- * Decrement the reference count of a dentry.
+- */
+-VOID
+-TmfsDereferenceDentry(
+-    _In_ PTMFS_DENTRY Dentry)
+-{
+-    if (Dentry == NULL)
+-    {
+-        return;
+-    }
+-    
+-    if (InterlockedDecrement(&Dentry->RefCount) == 0)
+-    {
+-        TmfsDestroyDentry(Dentry);
+-    }
+-}
+diff -ru a/tmfs_proc.c b/tmfs_proc.c
+--- a/tmfs_proc.c	2026-11-04 04:50:12.782009723 +0000
++++ b/tmfs_proc.c	2026-11-04 04:50:12.784007148 +0000
+@@ -158,16 +158,17 @@
+             StatusInode->DataSize = ContentSize;
+             StatusInode->Size = ContentSize;
+             
+-            Status = TmfsCreateDentry(
++            StatusFile = TmfsCreateDentry(
+                 "status",
+                 6,
+                 StatusInode,
+                 PidDir
+             );
+             
+-            if (NT_SUCCESS(Status))
++            if (StatusFile != NULL)
+             {
+-                TmfsAddDentry(PidDir, Status);
++                TmfsAddDentry(PidDir, StatusFile);
++                TmfsDereferenceDentry(StatusFile);   /* the directory now holds its own reference */
+             }
+             else
+             {
+@@ -187,16 +188,17 @@
+             CmdlineInode->DataSize = ContentSize;
+             CmdlineInode->Size = ContentSize;
+             
+-            Status = TmfsCreateDentry(
++            CmdlineFile = TmfsCreateDentry(
+                 "cmdline",
+                 7,
+                 CmdlineInode,
+                 PidDir
+             );
+             
+-            if (NT_SUCCESS(Status))
++            if (CmdlineFile != NULL)
+             {
+-                TmfsAddDentry(PidDir, Status);
++                TmfsAddDentry(PidDir, CmdlineFile);
++                TmfsDereferenceDentry(CmdlineFile);  /* the directory now holds its own reference */
+             }
+             else
+             {
+diff -ru a/tmfs_pty.c b/tmfs_pty.c
+--- a/tmfs_pty.c	2026-11-04 04:50:12.782028073 +0000
++++ b/tmfs_pty.c	2026-11-04 04:50:12.784056250 +0000
+@@ -571,14 +571,12 @@
+     DevDir = MasterFile->Dentry->Parent;
+     
+     /* Look up /dev/pts directory */
+-    RtlInitUnicodeString(&PtsPath, L"pts");
+-    Status = TmfsLookupDentry(DevDir, (PCHAR)"pts", 3);
+-    if (Status == NULL)
++    PtsDir = TmfsLookupDentry(DevDir, (PCHAR)"pts", 3);
++    if (PtsDir == NULL)
+     {
+         DPRINT1("TMFS PTY: /dev/pts directory not found\n");
+         return STATUS_OBJECT_NAME_NOT_FOUND;
+     }
+-    PtsDir = (PTMFS_DENTRY)Status;
+     
+     /* Get superblock */
+     Superblock = MasterFile->Dentry->Inode->Superblock;
