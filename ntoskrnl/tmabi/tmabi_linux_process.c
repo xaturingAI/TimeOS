@@ -1820,13 +1820,21 @@ TmLinuxSysUnshare(
     {
         return -22;
     }
+    if ((Flags & Namespaces) == 0x00020000 && !(Flags & ~(0x00020000 | ThreadShared)))
+    {
+        if (Process->ActiveThreads > 1)
+        {
+            return -22;
+        }
+        return TmLinuxUnshareMountNamespace();
+    }
     if (Flags & Namespaces)
     {
         ULONG Bit;
 
         for (Bit = 0; Bit < 32; Bit++)
         {
-            if ((Flags & Namespaces & (1UL << Bit)) && !InterlockedBitTestAndSet(&Logged, Bit))
+            if ((Flags & Namespaces & ~0x00020000 & (1UL << Bit)) && !InterlockedBitTestAndSet(&Logged, Bit))
             {
                 DPRINT1("TMABI LINUX: unshare(0x%lx) by %s: namespaces are not implemented: -EINVAL\n",
                         1UL << Bit, Process->ImageFileName);

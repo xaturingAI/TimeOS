@@ -476,6 +476,26 @@ LONG_PTR TmLinuxSysSelect(_In_ LONG Nfds, _Inout_opt_ PVOID UserRead, _Inout_opt
 LONG_PTR TmLinuxSetTemporaryMask(_In_ PVOID UserMask, _In_ SIZE_T MaskSize);
 LONG_PTR TmLinuxSysEventfd2(_In_ ULONG InitialValue, _In_ ULONG Flags);
 
+/* tmabi_linux_mount.c */
+VOID TmLinuxMountInitialize(VOID);
+VOID TmLinuxMountFork(_Inout_ PTM_LINUX_PROCESS_DATA ChildData);
+VOID TmLinuxMountRelease(_Inout_ PTM_LINUX_PROCESS_DATA Data);
+BOOLEAN TmLinuxViewPath(_In_ struct _TMFS_DENTRY *Dentry, _Out_writes_(Size) PCHAR Path, _In_ ULONG Size);
+ULONG TmLinuxFormatMounts(_In_ PEPROCESS Process, _In_ BOOLEAN Mountinfo, _Out_writes_(Size) PCHAR Text,
+                          _In_ ULONG Size);
+LONG_PTR TmLinuxUnshareMountNamespace(VOID);
+LONG_PTR TmLinuxSysMount(_In_opt_ PCSTR UserSource, _In_ PCSTR UserTarget, _In_opt_ PCSTR UserType,
+                         _In_ ULONG Flags, _In_opt_ PCSTR UserData);
+LONG_PTR TmLinuxSysUmount2(_In_ PCSTR UserTarget, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysChroot(_In_ PCSTR UserPath);
+LONG_PTR TmLinuxSysGetcwd(_Out_ PVOID UserBuffer, _In_ SIZE_T Size);
+LONG_PTR TmLinuxSysChdir(_In_ PCSTR UserPath);
+VOID TmLinuxCwdContext(_Out_ PTMFS_MOUNT_CONTEXT Context);
+VOID TmLinuxClearCwdContext(VOID);
+NTSTATUS TmLinuxLookupAtEx(_In_ LONG Dfd, _In_ PCSTR Path, _In_ ULONG Flags, _Out_ PTMFS_DENTRY *Dentry,
+                           _Out_opt_ PTMFS_MOUNT_CONTEXT Context);
+LONG_PTR TmLinuxSysPivotRoot(_In_ PCSTR UserNewRoot, _In_ PCSTR UserPutOld);
+
 /* tmabi_linux_socket.c: AF_UNIX sockets */
 #define TM_SPECIAL_UNIX     4
 VOID TmLinuxSocketInitialize(VOID);

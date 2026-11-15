@@ -145,6 +145,7 @@ TmLinuxEventInitialize(VOID)
 {
     ExInitializeFastMutex(&TmLinuxEventLock);
     TmLinuxSocketInitialize();
+    TmLinuxMountInitialize();
 }
 
 /* Helpers ********************************************************************/

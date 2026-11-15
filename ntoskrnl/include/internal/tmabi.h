@@ -289,6 +289,9 @@ typedef struct _TM_LINUX_PROCESS_DATA {
     PVOID UserNamespace;       /* User namespace structure */
     PVOID PidNamespace;        /* PID namespace structure */
     PVOID NetworkNamespace;    /* Network namespace structure */
+    PVOID RootDirectory;
+    PVOID CwdMountPoint;
+    PVOID CwdMountRoot;
 
     /* Resource management */
     PVOID Cgroup;              /* Control group for resource limits */

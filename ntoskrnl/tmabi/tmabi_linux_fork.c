@@ -316,6 +316,7 @@ TmLinuxSysFork(
     NTSTATUS Status;
     ULONG ChildPid, ChildTid;
     BOOLEAN CwdReferenced = FALSE;
+    BOOLEAN MountReferenced = FALSE;
 
     if (ParentData == NULL)
     {
@@ -430,6 +431,8 @@ TmLinuxSysFork(
         TmfsReferenceDentry(ChildData->CurrentWorkingDirectory);
         CwdReferenced = TRUE;
     }
+    TmLinuxMountFork(ChildData);
+    MountReferenced = TRUE;
     /* The child's thread starts with the calling thread's TLS pointer */
     Child->AbiFsBase = PsGetCurrentThread()->AbiFsBase;
     Child->AbiFsBaseValid = PsGetCurrentThread()->AbiFsBaseValid;
@@ -610,6 +613,10 @@ FailTerminate:
         if (CwdReferenced)
         {
             TmfsDereferenceDentry(ChildData->CurrentWorkingDirectory);
+        }
+        if (MountReferenced)
+        {
+            TmLinuxMountRelease(ChildData);
         }
         PsTerminateProcess(Child, STATUS_UNSUCCESSFUL);
         ObDereferenceObject(Child);

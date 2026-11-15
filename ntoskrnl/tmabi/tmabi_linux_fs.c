@@ -166,7 +166,7 @@ TmLinuxResolveProcSelf(
 {
     int Length;
 
-    if (strncmp(Path, "/proc/self", 10) != 0 || (Path[10] != '\0' && Path[10] != '/'))
+    if (strncmp(Path, "/proc/self", 10) != 0 || Path[10] != '/')
     {
         return Path;
     }
@@ -242,9 +242,28 @@ TmLinuxLookupAt(
     _In_ ULONG Flags,
     _Out_ PTMFS_DENTRY *Dentry)
 {
+    return TmLinuxLookupAtEx(Dfd, Path, Flags, Dentry, NULL);
+}
+
+NTSTATUS
+TmLinuxLookupAtEx(
+    _In_ LONG Dfd,
+    _In_ PCSTR Path,
+    _In_ ULONG Flags,
+    _Out_ PTMFS_DENTRY *Dentry,
+    _Out_opt_ PTMFS_MOUNT_CONTEXT Context)
+{
     PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
     PTMFS_DENTRY Base;
     CHAR SelfBuffer[TM_PROC_SELF_BUFFER];
+    TMFS_MOUNT_CONTEXT BaseContext = { NULL, NULL };
+    NTSTATUS Status;
+
+    if (Context != NULL)
+    {
+        Context->MountPoint = NULL;
+        Context->Root = NULL;
+    }
 
     if (Superblock == NULL || Superblock->Root == NULL)
     {
@@ -284,9 +303,15 @@ TmLinuxLookupAt(
         return STATUS_SUCCESS;
     }
 
-    return TmfsLookupPathAnsi(Base, TmLinuxResolveProcSelf(Path, SelfBuffer),
-                              (Flags & TM_AT_SYMLINK_NOFOLLOW) ? TMFS_LOOKUP_NOFOLLOW : 0,
-                              Dentry);
+    if (Dfd == TM_AT_FDCWD && Path[0] != '/')
+    {
+        TmLinuxCwdContext(&BaseContext);
+    }
+    Status = TmfsLookupPathAnsiEx(Base, &BaseContext, TmLinuxResolveProcSelf(Path, SelfBuffer),
+                                  (Flags & TM_AT_SYMLINK_NOFOLLOW) ? TMFS_LOOKUP_NOFOLLOW : 0,
+                                  Dentry, Context);
+    TmfsReleaseMountContext(&BaseContext);
+    return Status;
 }
 
 /*
@@ -595,7 +620,8 @@ TmLinuxSysStatx(
     return 0;
 }
 
-/* The path of a dentry from the root, or FALSE if it no longer has one */
+/* The path of a dentry as the caller sees it (its root and mounts), or from
+ * the filesystem root, or FALSE if it no longer has one */
 static
 BOOLEAN
 TmLinuxDentryPath(
@@ -605,6 +631,11 @@ TmLinuxDentryPath(
 {
     PTMFS_DENTRY Names[64];
     ULONG Depth = 0, Pos = 0, i;
+
+    if (TmLinuxViewPath(Dentry, Path, Size))
+    {
+        return TRUE;
+    }
 
     while (Dentry != NULL && Dentry->Parent != NULL && Depth < 64)
     {
@@ -792,6 +823,7 @@ TmLinuxSysReadlinkat(
 {
     PTMFS_DENTRY Dentry = NULL;
     CHAR FdTarget[260];
+    CHAR LinkTarget[64];
     PCSTR Target;
     PCHAR Path = NULL;
     SIZE_T Length;
@@ -831,6 +863,17 @@ TmLinuxSysReadlinkat(
     {
         TmLinuxFreeUserPath(Path);
         return TmLinuxErrno(Status);
+    }
+    if (Dentry->Inode->FileType == TMFS_FILE_SYMLINK && Dentry->Inode->DevType == TMFS_DEV_DYNLINK)
+    {
+        if (!TmfsLinkTarget(Dentry, LinkTarget, sizeof(LinkTarget)))
+        {
+            TmfsDereferenceDentry(Dentry);
+            TmLinuxFreeUserPath(Path);
+            return -2;
+        }
+        Target = LinkTarget;
+        goto Copy;
     }
     if (Dentry->Inode->FileType != TMFS_FILE_SYMLINK || Dentry->Inode->Data == NULL)
     {
@@ -1739,6 +1782,7 @@ TmLinuxSysFchdir(
 
     Old = Data->CurrentWorkingDirectory;
     Data->CurrentWorkingDirectory = TmfsReferenceDentry(File->Dentry);
+    TmLinuxClearCwdContext();
     if (Old != NULL)
     {
         TmfsDereferenceDentry(Old);

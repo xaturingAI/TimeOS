@@ -1,6 +1,44 @@
 # TimeOS Status
 
-## Current status (2026-11-14, latest): missing calls closed, apk traced; sockets; pipe EOF bug
+## Current status (2026-11-14, latest): mounts, chroot and mount namespaces
+
+Owner approved `docs/design/linux-fs-breadth.md` section 4. Done (test
+`tests/linux-abi/l18_mount.c`, 37 checks, same binary on Linux 7.3 under
+`unshare -r -m -p -f`):
+
+- **Native mount namespace object** (`ntoskrnl/tmfs/tmfs_mount.c`, `TmNs`):
+  mount table per namespace, bind mounts (`MS_REC`), tmpfs instances
+  (detached TMFS directories), `proc`/`sysfs`/`devtmpfs`/`devpts`, `MS_MOVE`,
+  propagation flags (recorded), `umount2` with `EBUSY`/`MNT_DETACH`,
+  `pivot_root`, copying for `unshare(CLONE_NEWNS)`.
+- **Path walk** (`tmfs_path.c`): starts at the caller's root (chroot or
+  namespace root), crosses mount points, `..` goes back through mounts and
+  stops at the root; lookups report the mount they ended in, and the cwd keeps
+  it (`getcwd`, `umount2` and `MS_MOVE` name mounts by the path used).
+- **System calls** (`tmabi_linux_mount.c`): `mount`, `umount2`, `chroot`,
+  `pivot_root`, real `unshare(CLONE_NEWNS)`; `getcwd` rewritten (returned the
+  buffer address instead of the length; did not know about roots or mounts),
+  `chdir` with real errno.
+- `/proc/<pid>/mounts`, `mountinfo`, `/proc/mounts` generated per namespace and
+  root; `/proc/self` and `/proc/thread-self` are real (dynamic) symbolic links.
+- Everything `apk` (Alpine) calls is now present: the trace's `unshare(NEWNS)`,
+  `mount(MS_REC|MS_PRIVATE)`, recursive binds of `/proc` and `/dev`, `chroot`.
+
+**Verified** (QEMU, whole suite): **RESULT: PASS**: `l18mount` 37/37,
+`l17calls` 92/92, `l16unix` 100/100, l0-l15 all 0, busybox 158/158 static and
+dynamic, terminal 22/22, package test 71/71, l8 0. First run of l18 on TimeOS
+was 30/37 (cwd and umount through a bind named the source path; no `self` under
+a second proc mount); both fixed as above.
+
+Known differences (also in the design doc): bind mounts keyed by directory
+(a bind shows wherever its mount point directory is reachable); no
+propagation between namespaces; ro/noexec mounts refused instead of enforced;
+tmpfs size limits not enforced; `st_dev` the same for every mount.
+
+Next: run Alpine's `apk.static` inside the Alpine minirootfs on TimeOS (local
+package, scripts included), then networking.
+
+## Earlier (2026-11-14): missing calls closed, apk traced; sockets; pipe EOF bug
 
 ### Missing system calls (test `tests/linux-abi/l17_calls.c`, 92 checks, same binary on Linux 7.3)
 

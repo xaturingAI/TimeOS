@@ -39,7 +39,8 @@ typedef enum _TMFS_DEV_TYPE {
     TMFS_DEV_TTY = 3,
     TMFS_DEV_PTMX = 4,      /* PTY master multiplexer */
     TMFS_DEV_PTS = 5,       /* PTY slave */
-    TMFS_DEV_TMINIT = 6     /* /dev/tminit: TimeOS init control (tmabi_init.c) */
+    TMFS_DEV_TMINIT = 6,    /* /dev/tminit: TimeOS init control (tmabi_init.c) */
+    TMFS_DEV_DYNLINK = 7
 } TMFS_DEV_TYPE;
 
 /* PTY (Pseudo-Terminal) structures */
@@ -306,6 +307,8 @@ struct _TMFS_DENTRY {
     
     /* Reference count */
     LONG RefCount;
+
+    LONG MountCount;
     
     /* Lock for synchronization */
     FAST_MUTEX Lock;
@@ -701,6 +704,97 @@ extern PTMFS_FILE_FINAL_HOOK TmfsFileFinalHook;
 extern PTMFS_FILE_FINAL_HOOK TmfsNotifyCloseHook;
 
 #define TMFS_LOOKUP_NOFOLLOW    0x00000001  /* do not follow a symbolic link as the last component */
+
+#define TMNS_PATH_MAX               256
+#define TMNS_PROPAGATION_PRIVATE    0
+#define TMNS_PROPAGATION_SHARED     1
+#define TMNS_PROPAGATION_SLAVE      2
+#define TMNS_PROPAGATION_UNBINDABLE 3
+
+typedef struct _TMNS_MOUNT
+{
+    LIST_ENTRY Entry;
+    ULONG Id;
+    ULONG ParentId;
+    PTMFS_DENTRY MountPoint;
+    PTMFS_DENTRY Root;
+    BOOLEAN ListingOnly;
+    ULONG Flags;
+    ULONG Propagation;
+    CHAR Path[TMNS_PATH_MAX];
+    CHAR FsRoot[128];
+    CHAR FsType[16];
+    CHAR Source[64];
+    CHAR Options[96];
+    CHAR SuperOptions[64];
+} TMNS_MOUNT, *PTMNS_MOUNT;
+
+typedef struct _TMNS_NAMESPACE
+{
+    LONG RefCount;
+    FAST_MUTEX Lock;
+    LIST_ENTRY Mounts;
+    PTMFS_DENTRY Root;
+} TMNS_NAMESPACE, *PTMNS_NAMESPACE;
+
+typedef struct _TMNS_MOUNT_INFO
+{
+    PCSTR FsType;
+    PCSTR Source;
+    PCSTR Options;
+    PCSTR SuperOptions;
+    ULONG Flags;
+} TMNS_MOUNT_INFO, *PTMNS_MOUNT_INFO;
+typedef const TMNS_MOUNT_INFO *PCTMNS_MOUNT_INFO;
+
+typedef struct _TMFS_MOUNT_CONTEXT
+{
+    PTMFS_DENTRY MountPoint;
+    PTMFS_DENTRY Root;
+} TMFS_MOUNT_CONTEXT, *PTMFS_MOUNT_CONTEXT;
+typedef const TMFS_MOUNT_CONTEXT *PCTMFS_MOUNT_CONTEXT;
+
+typedef BOOLEAN (NTAPI *PTMFS_DYNLINK_HOOK)(_In_ PTMFS_DENTRY Link, _Out_writes_(Size) PCHAR Target,
+                                            _In_ ULONG Size);
+extern PTMFS_DYNLINK_HOOK TmfsDynamicLinkHook;
+BOOLEAN TmfsLinkTarget(_In_ PTMFS_DENTRY Link, _Out_writes_(Size) PCHAR Target, _In_ ULONG Size);
+VOID TmfsReleaseMountContext(_Inout_ PTMFS_MOUNT_CONTEXT Context);
+VOID TmfsCopyMountContext(_Out_ PTMFS_MOUNT_CONTEXT To, _In_opt_ PCTMFS_MOUNT_CONTEXT From);
+NTSTATUS TmfsLookupPathAnsiEx(_In_ PTMFS_DENTRY Base, _In_opt_ PCTMFS_MOUNT_CONTEXT BaseContext, _In_ PCSTR Path,
+                              _In_ ULONG Flags, _Out_ PTMFS_DENTRY *Dentry,
+                              _Out_opt_ PTMFS_MOUNT_CONTEXT Context);
+
+typedef VOID (NTAPI *PTMFS_VIEW_HOOK)(_Outptr_result_maybenull_ PTMNS_NAMESPACE *Ns,
+                                      _Outptr_result_maybenull_ PTMFS_DENTRY *Root);
+extern PTMFS_VIEW_HOOK TmfsViewHook;
+
+VOID TmNsInitialize(VOID);
+PTMNS_NAMESPACE TmNsInitial(VOID);
+VOID TmNsReference(_In_ PTMNS_NAMESPACE Ns);
+VOID TmNsRelease(_In_opt_ PTMNS_NAMESPACE Ns);
+NTSTATUS TmNsCopy(_In_ PTMNS_NAMESPACE Source, _Out_ PTMNS_NAMESPACE *Copy);
+PTMFS_DENTRY TmNsCross(_In_opt_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY Dentry,
+                       _Out_opt_ PTMFS_DENTRY *CrossedFrom);
+PTMFS_DENTRY TmNsViewParent(_In_opt_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY ViewRoot, _In_ PTMFS_DENTRY Dentry);
+BOOLEAN TmNsDentryPath(_In_opt_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY ViewRoot, _In_ PTMFS_DENTRY Dentry,
+                       _Out_writes_(Size) PCHAR Path, _In_ ULONG Size);
+BOOLEAN TmNsContextPath(_In_opt_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY ViewRoot,
+                        _In_opt_ PCTMFS_MOUNT_CONTEXT Context, _In_ PTMFS_DENTRY Dentry,
+                        _Out_writes_(Size) PCHAR Path, _In_ ULONG Size);
+NTSTATUS TmNsAdd(_Inout_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY MountPoint, _In_ PCSTR TargetPath,
+                 _In_ PTMFS_DENTRY Root, _In_opt_ PCSTR SourcePath, _In_ BOOLEAN Recursive,
+                 _In_ PCTMNS_MOUNT_INFO Info);
+PTMFS_DENTRY TmNsCreateDetachedDirectory(_In_ ULONG Mode);
+BOOLEAN TmNsIsMountPath(_In_ PTMNS_NAMESPACE Ns, _In_ PCSTR NsPath);
+NTSTATUS TmNsSetPropagation(_Inout_ PTMNS_NAMESPACE Ns, _In_ PCSTR NsPath, _In_ ULONG Propagation,
+                            _In_ BOOLEAN Recursive);
+NTSTATUS TmNsMove(_Inout_ PTMNS_NAMESPACE Ns, _In_ PCSTR FromPath, _In_ PTMFS_DENTRY NewMountPoint,
+                  _In_ PCSTR ToPath);
+NTSTATUS TmNsRemove(_Inout_ PTMNS_NAMESPACE Ns, _In_ PCSTR NsPath, _In_ BOOLEAN Detach);
+NTSTATUS TmNsPivotRoot(_Inout_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY NewRoot, _In_ PCSTR NewPath,
+                       _In_ PTMFS_DENTRY PutOld, _In_ PCSTR OldPath);
+ULONG TmNsFormat(_In_ PTMNS_NAMESPACE Ns, _In_ PTMFS_DENTRY ViewRoot, _In_ BOOLEAN Mountinfo,
+                 _Out_writes_(Size) PCHAR Text, _In_ ULONG Size);
 
 NTSTATUS TmfsLookupPathAnsi(
     _In_ PTMFS_DENTRY Base,

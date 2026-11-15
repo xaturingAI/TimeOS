@@ -104,6 +104,9 @@ rem AT_RANDOM of two separate programs (run.sh compares them)
 "%DBG%" TMTEST_CASE l17calls
 %D%\l17calls.exe
 "%DBG%" TMTEST_RC l17calls %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l18mount
+%D%\l18mount.exe
+"%DBG%" TMTEST_RC l18mount %ERRORLEVEL%
 %D%\l9sys.exe atrandom
 %D%\l9sys.exe atrandom
 

@@ -81,7 +81,29 @@ path (a missing path succeeded), and returned invented sizes. Now
   0 blocks, as Linux does for proc and pipefs.
 - `f_flags` is `ST_VALID` only: mount flags come with the mount table.
 
-## 4. Mount table (proposal)
+## 4. Mount table (approved 2026-11-14; steps 1, 2, 5 and tmpfs/proc instances implemented)
+
+Implemented: `ntoskrnl/tmfs/tmfs_mount.c` (native `TmNs` namespace object),
+`ntoskrnl/tmfs/tmfs_path.c` (crossing mounts, `..` through mounts, the
+caller's root), `ntoskrnl/tmabi/tmabi_linux_mount.c` (`mount`, `umount2`,
+`chroot`, `pivot_root`, `unshare(CLONE_NEWNS)`). Test `tests/linux-abi/l18_mount.c`.
+Differences from this proposal, chosen to fit TMFS's single tree:
+
+- A bind mount is keyed by the mount point *dentry*: it applies wherever that
+  directory is reachable, also through another bind (Linux keys it by
+  (mount, dentry)). Lookups return the mount they ended in, and the cwd keeps
+  it, so `getcwd`, `umount2`, `MS_MOVE` and mount listings use the path the
+  caller used.
+- tmpfs instances are detached directories in the same TMFS superblock (no
+  second superblock yet); `size=`/`nr_inodes=` are accepted but not enforced
+  (logged). `proc`, `sysfs`, `devtmpfs`, `devpts` instances are binds of the
+  existing trees (one PID namespace, so they show the same content).
+- No propagation between namespaces: the propagation type is recorded and
+  shown in mountinfo only. `MS_RDONLY`, `MS_NOEXEC`, `MS_NOSYMFOLLOW` (new
+  mounts and remounts) are refused with `-EINVAL` rather than faked; a bind
+  ignores them as Linux does. `st_dev` is still one device for everything.
+- `pivot_root` is refused in the initial namespace.
+
 
 ### 4.1 Model
 

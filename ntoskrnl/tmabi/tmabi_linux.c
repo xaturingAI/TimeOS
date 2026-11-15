@@ -667,6 +667,10 @@ TmAbiLinuxLoadImage(
             TmLinuxPosixTimersRelease(OldData);
             TmfsFdTableCloseOnExec(LinuxData->FdTable);
             LinuxData->CurrentWorkingDirectory = OldData->CurrentWorkingDirectory;
+            LinuxData->MountNamespace = OldData->MountNamespace;
+            LinuxData->RootDirectory = OldData->RootDirectory;
+            LinuxData->CwdMountPoint = OldData->CwdMountPoint;
+            LinuxData->CwdMountRoot = OldData->CwdMountRoot;
             LinuxData->ParentProcessId = OldData->ParentProcessId;
             LinuxData->ProcessGroupId = OldData->ProcessGroupId;
             LinuxData->SessionId = OldData->SessionId;
@@ -1316,6 +1320,7 @@ TmAbiLinuxProcessDestroy(
     {
         TmfsDereferenceDentry(LinuxData->CurrentWorkingDirectory);
     }
+    TmLinuxMountRelease(LinuxData);
     TmLinuxMmRelease(LinuxData->Mm);
     ExFreePoolWithTag(LinuxData, 'nLmT');
 }
@@ -2341,195 +2346,13 @@ TmAbiLinuxSyscallDispatchOne(
         }
         
         case 79:  /* sys_getcwd */
-        {
-            PVOID buf = (PVOID)Frame->Rdi;
-            SIZE_T size = (SIZE_T)Frame->Rsi;
-            
-            DPRINT1("TMABI LINUX: sys_getcwd(buf=0x%p, size=%llu)\n", buf, size);
-            
-            __try
-            {
-                ProbeForWrite(buf, size, 1);
-                
-                PEPROCESS Process = PsGetCurrentProcess();
-                PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Process->AbiProcessData;
-                
-                if (LinuxData == NULL || LinuxData->CurrentWorkingDirectory == NULL)
-                {
-                    /* No working directory set, return "/" */
-                    if (size < 2)
-                    {
-                        Frame->Rax = (ULONG_PTR)-34;  /* -ERANGE */
-                        break;
-                    }
-                    RtlCopyMemory(buf, "/", 2);
-                    Frame->Rax = (ULONG_PTR)buf;
-                    break;
-                }
-                
-                /* Build path by traversing up the dentry tree */
-                CHAR PathBuffer[4096];
-                ULONG PathLen = 0;
-                PTMFS_DENTRY Current = LinuxData->CurrentWorkingDirectory;
-                
-                /* Start from the end of buffer and work backwards */
-                ULONG BufferPos = sizeof(PathBuffer) - 1;
-                PathBuffer[BufferPos] = '\0';
-                
-                while (Current != NULL && Current->Parent != NULL)
-                {
-                    /* Add directory name */
-                    if (Current->Name != NULL && Current->NameLength > 0)
-                    {
-                        /* Check if we have space */
-                        if (BufferPos < Current->NameLength + 1)
-                        {
-                            Frame->Rax = (ULONG_PTR)-34;  /* -ERANGE */
-                            break;
-                        }
-                        
-                        /* Copy name backwards */
-                        BufferPos -= Current->NameLength;
-                        RtlCopyMemory(&PathBuffer[BufferPos], Current->Name, Current->NameLength);
-                        
-                        /* Add slash */
-                        BufferPos--;
-                        PathBuffer[BufferPos] = '/';
-                    }
-                    
-                    Current = Current->Parent;
-                }
-                
-                /* If we didn't add anything, we're at root */
-                if (BufferPos == sizeof(PathBuffer) - 1)
-                {
-                    BufferPos--;
-                    PathBuffer[BufferPos] = '/';
-                }
-                
-                /* Calculate final path length */
-                PathLen = sizeof(PathBuffer) - 1 - BufferPos;
-                
-                /* Check if it fits in user buffer */
-                if (PathLen + 1 > size)
-                {
-                    Frame->Rax = (ULONG_PTR)-34;  /* -ERANGE */
-                    break;
-                }
-                
-                /* Copy to user buffer */
-                RtlCopyMemory(buf, &PathBuffer[BufferPos], PathLen + 1);
-                Frame->Rax = (ULONG_PTR)buf;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetcwd((PVOID)Frame->Rdi, (SIZE_T)Frame->Rsi);
             break;
-        }
         
         case 80:  /* sys_chdir */
-        {
-            PVOID path = (PVOID)Frame->Rdi;
-            
-            DPRINT1("TMABI LINUX: sys_chdir(path=0x%p)\n", path);
-            
-            __try
-            {
-                ProbeForRead(path, 1, 1);
-                
-                ULONG PathLen = 0;
-                while (PathLen < 4096)
-                {
-                    if (((PUCHAR)path)[PathLen] == '\0')
-                        break;
-                    PathLen++;
-                }
-                
-                if (PathLen >= 4096 || PathLen == 0)
-                {
-                    Frame->Rax = (ULONG_PTR)-36;  /* -ENAMETOOLONG */
-                    break;
-                }
-                
-                PCHAR PathBuffer = ExAllocatePoolWithTag(NonPagedPool, PathLen + 1, 'PabT');
-                if (PathBuffer == NULL)
-                {
-                    Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
-                    break;
-                }
-                
-                RtlCopyMemory(PathBuffer, path, PathLen);
-                PathBuffer[PathLen] = '\0';
-                
-                PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-                if (Superblock == NULL || Superblock->Root == NULL)
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-2;  /* -ENOENT */
-                    break;
-                }
-                
-                UNICODE_STRING UnicodePath;
-                ANSI_STRING AnsiPath;
-                RtlInitAnsiString(&AnsiPath, PathBuffer);
-                
-                NTSTATUS Status = RtlAnsiStringToUnicodeString(&UnicodePath, &AnsiPath, TRUE);
-                if (!NT_SUCCESS(Status))
-                {
-                    ExFreePoolWithTag(PathBuffer, 'PabT');
-                    Frame->Rax = (ULONG_PTR)-12;
-                    break;
-                }
-                
-                PTMFS_DENTRY TargetDentry;
-                Status = TmLinuxLookupFromCwd(Superblock->Root, &UnicodePath, &TargetDentry);
-                
-                RtlFreeUnicodeString(&UnicodePath);
-                ExFreePoolWithTag(PathBuffer, 'PabT');
-                
-                if (!NT_SUCCESS(Status))
-                {
-                    Frame->Rax = (ULONG_PTR)-2;  /* -ENOENT */
-                    break;
-                }
-                
-                if (TargetDentry->Inode->FileType != TMFS_FILE_DIRECTORY)
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-20;  /* -ENOTDIR */
-                    break;
-                }
-                
-                /* Update current working directory */
-                PEPROCESS Process = PsGetCurrentProcess();
-                PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Process->AbiProcessData;
-                
-                if (LinuxData != NULL)
-                {
-                    /* Release old working directory */
-                    if (LinuxData->CurrentWorkingDirectory != NULL)
-                    {
-                        TmfsDereferenceDentry(LinuxData->CurrentWorkingDirectory);
-                    }
-                    
-                    /* Set new working directory */
-                    LinuxData->CurrentWorkingDirectory = TargetDentry;
-                    Frame->Rax = 0;  /* Success */
-                }
-                else
-                {
-                    TmfsDereferenceDentry(TargetDentry);
-                    Frame->Rax = (ULONG_PTR)-5;  /* -EIO */
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysChdir((PCSTR)Frame->Rdi);
             break;
-        }
-        
+
         case 89:  /* sys_readlink */
         {
             Frame->Rax = (ULONG_PTR)(TmLinuxSysReadlinkat(-100, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi,
@@ -3626,6 +3449,23 @@ TmAbiLinuxSyscallDispatchOne(
 
         case 290:  /* sys_eventfd2 */
             Frame->Rax = (ULONG_PTR)TmLinuxSysEventfd2((ULONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
+        case 165:  /* sys_mount */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMount((PCSTR)Frame->Rdi, (PCSTR)Frame->Rsi, (PCSTR)Frame->Rdx,
+                                                    (ULONG)Frame->R10, (PCSTR)Frame->R8);
+            break;
+
+        case 166:  /* sys_umount2 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysUmount2((PCSTR)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
+        case 161:  /* sys_chroot */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysChroot((PCSTR)Frame->Rdi);
+            break;
+
+        case 155:  /* sys_pivot_root */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPivotRoot((PCSTR)Frame->Rdi, (PCSTR)Frame->Rsi);
             break;
 
         case 202:  /* sys_futex */

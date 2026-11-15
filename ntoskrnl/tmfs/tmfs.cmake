@@ -21,6 +21,7 @@ list(APPEND SOURCE
     tmfs/tmfs_inode.c
     tmfs/tmfs_inode_ops.c
     tmfs/tmfs_path.c
+    tmfs/tmfs_mount.c
     tmfs/tmfs_pipe.c
     tmfs/tmfs_xattr.c
     tmfs/tmfs_proc.c

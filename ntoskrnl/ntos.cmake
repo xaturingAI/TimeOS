@@ -602,6 +602,7 @@ if(ENABLE_TMFS)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dev.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_device.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_path.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_mount.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_proc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_fd.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pipe.c
@@ -619,6 +620,7 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_event.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_socket.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_misc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_mount.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_fork.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_exec.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_signal.c

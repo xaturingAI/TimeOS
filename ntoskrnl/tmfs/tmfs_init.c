@@ -79,6 +79,7 @@ TmfsInitialize(VOID)
     
     /* Set global superblock */
     TmfsGlobalSuperblock = Superblock;
+    TmNsInitialize();
     
     DPRINT1("TMFS: Filesystem initialized successfully\n");
     DPRINT1("TMFS: Root inode number: %lu\n", RootInode->InodeNumber);

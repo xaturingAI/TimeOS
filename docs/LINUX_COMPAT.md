@@ -107,6 +107,22 @@ also run on real Linux as the reference) and static musl busybox
 QEMU via `tests/linux-abi/run.sh`. Rows used by those runs are marked
 **[booted]**. That is exercised, not yet a full differential test.
 
+## Mounts, chroot, mount namespaces (2026-11-14, test `l18_mount.c`, 37 checks; reference: the same binary under `unshare -r -m -p -f` on Linux 7.3)
+
+Design `docs/design/linux-fs-breadth.md` section 4 (approved). Native mount
+table: `ntoskrnl/tmfs/tmfs_mount.c`; system calls: `tmabi_linux_mount.c`.
+
+| Number | Syscall | Status | Notes |
+|---|---|---|---|
+| 165 | mount | partial **[booted]** | `MS_BIND` (directories and files, `MS_REC`), `MS_MOVE`, propagation `MS_PRIVATE`/`SLAVE`/`SHARED`/`UNBINDABLE` (+`MS_REC`; recorded, no propagation between namespaces), `MS_REMOUNT` without ro/noexec; new `tmpfs` (`mode=`, `uid=0`/`gid=0`; `size=`/`nr_inodes=` accepted, not enforced, logged), `proc`, `sysfs`, `devtmpfs`, `devpts`. Other types `-ENODEV`; `MS_RDONLY`, `MS_NOEXEC`, `MS_NOSYMFOLLOW` on new mounts and remounts `-EINVAL` (logged; not enforced yet, so not faked); `nodev` on device filesystems `-EINVAL` |
+| 166 | umount2 | done **[booted]** | `-EINVAL` on a non-mount, `-EBUSY` with mounts below unless `MNT_DETACH`; `MNT_FORCE` as plain; `MNT_EXPIRE` `-EINVAL` (logged); `UMOUNT_NOFOLLOW`; the system mounts of the initial table cannot be removed |
+| 161 | chroot | done **[booted]** | Per process (inherited by fork and exec); `..` stops at the root, absolute symbolic links resolve inside it, `getcwd` outside the root gives `(unreachable)...` |
+| 155 | pivot_root | partial **[booted]** | In a namespace made by `unshare(CLONE_NEWNS)`: new root must be a mount, put_old under it; the caller's cwd and root follow. Refused in the initial namespace (logged) |
+| 272 | unshare(CLONE_NEWNS) | done **[booted]** | Copies the mount table; mounts and unmounts after that are private to the namespace (single-threaded callers, as `CLONE_FS` requires) |
+| 79 / 80 | getcwd / chdir | fixed | `getcwd` returns the length as the system call does (was the buffer address) and names the cwd through the caller's root and mounts; `chdir` gives the real errno (was always `-ENOENT`) |
+| | `/proc/<pid>/mounts`, `mountinfo`, `/proc/mounts` | done **[booted]** | Generated from the process's namespace as seen from its root (mounts outside a chroot are hidden, paths relative to it) |
+| | `/proc/self`, `/proc/thread-self` | fixed | Real symbolic links (`readlink` gives the pid; listed in `/proc`; work under another proc mount); `/proc/self/...` paths unchanged |
+
 ## Calls found missing (2026-11-14, test `l17_calls.c`, 92 checks; the same binary on Linux 7.3 is the reference)
 
 Found by comparing the dispatcher's cases with the x86-64 UAPI table (these

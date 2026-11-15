@@ -42,6 +42,8 @@
 #define TM_PROC_FILE_MAPS   ((TMFS_DEV_TYPE)0x72)
 #define TM_PROC_FILE_COMM   ((TMFS_DEV_TYPE)0x73)
 #define TM_PROC_FILE_CMDLINE ((TMFS_DEV_TYPE)0x74)
+#define TM_PROC_FILE_MOUNTS ((TMFS_DEV_TYPE)0x75)
+#define TM_PROC_FILE_MOUNTINFO ((TMFS_DEV_TYPE)0x76)
 #define TM_PROC_MAPS_MAX    16384
 
 /* Serialises changes to the /proc/<pid> directories */
@@ -342,6 +344,41 @@ TmLinuxProcRefresh(
         TmLinuxProcRefreshMaps(Dentry);
         return;
     }
+    if (Inode != NULL && (Inode->DevType == TM_PROC_FILE_MOUNTS || Inode->DevType == TM_PROC_FILE_MOUNTINFO))
+    {
+        PCHAR Mounts;
+
+        if (Inode->Data == NULL || Inode->DataCapacity == 0)
+        {
+            return;
+        }
+        if (Directory != NULL && TmLinuxProcParseNumber(Directory, &Pid))
+        {
+            if (!NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)Pid, &Process)))
+            {
+                return;
+            }
+        }
+        else
+        {
+            Process = PsGetCurrentProcess();
+            ObReferenceObject(Process);
+        }
+        Mounts = ExAllocatePoolWithTag(PagedPool, Inode->DataCapacity, 'mmTL');
+        if (Mounts != NULL)
+        {
+            Length = TmLinuxFormatMounts(Process, Inode->DevType == TM_PROC_FILE_MOUNTINFO, Mounts,
+                                         Inode->DataCapacity);
+            ExAcquireFastMutex(&Inode->Lock);
+            RtlCopyMemory(Inode->Data, Mounts, Length);
+            Inode->Size = Length;
+            Inode->DataSize = Length;
+            ExReleaseFastMutex(&Inode->Lock);
+            ExFreePoolWithTag(Mounts, 'mmTL');
+        }
+        ObDereferenceObject(Process);
+        return;
+    }
     if (Inode == NULL || Directory == NULL || Directory->Name == NULL ||
         (Inode->DevType != TM_PROC_FILE_STAT && Inode->DevType != TM_PROC_FILE_STATUS &&
          Inode->DevType != TM_PROC_FILE_COMM && Inode->DevType != TM_PROC_FILE_CMDLINE) ||
@@ -419,12 +456,83 @@ static const char TmLinuxProcMountinfo[] =
     "5 4 0:1 / /dev/pts rw,nosuid,noexec,noatime shared:5 - devpts devpts rw,mode=620,ptmxmode=666\n"
     "6 4 0:1 / /dev/shm rw,nosuid,nodev,noatime shared:6 - tmpfs tmpfs rw\n";
 
+static
+BOOLEAN
+NTAPI
+TmLinuxProcDynamicLink(
+    _In_ PTMFS_DENTRY Link,
+    _Out_writes_(Size) PCHAR Target,
+    _In_ ULONG Size)
+{
+    ULONG Pid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
+    LONG Length;
+
+    if (Link->NameLength == 4 && RtlEqualMemory(Link->Name, "self", 4))
+    {
+        Length = _snprintf(Target, Size, "%lu", Pid);
+    }
+    else if (Link->NameLength == 11 && RtlEqualMemory(Link->Name, "thread-self", 11))
+    {
+        Length = _snprintf(Target, Size, "%lu/task/%lu", Pid, (ULONG)(ULONG_PTR)PsGetCurrentThreadId());
+    }
+    else
+    {
+        return FALSE;
+    }
+    return Length > 0 && (ULONG)Length < Size;
+}
+
+static
+VOID
+TmLinuxProcAddDynamicLink(
+    _In_ PTMFS_DENTRY Directory,
+    _In_ PCSTR Name)
+{
+    ULONG Length = (ULONG)strlen(Name);
+    PTMFS_DENTRY Existing = TmfsLookupDentry(Directory, (PCHAR)Name, Length);
+    PTMFS_INODE Inode;
+    PTMFS_DENTRY Dentry;
+
+    if (Existing != NULL)
+    {
+        TmfsDereferenceDentry(Existing);
+        return;
+    }
+    Inode = TmfsCreateInode(TmfsGetSuperblock(), TMFS_FILE_SYMLINK, 0777);
+    if (Inode == NULL)
+    {
+        return;
+    }
+    Inode->Data = ExAllocatePoolWithTag(NonPagedPool, Length + 1, 'DfmT');
+    if (Inode->Data == NULL)
+    {
+        TmfsDestroyInode(Inode);
+        return;
+    }
+    RtlCopyMemory(Inode->Data, Name, Length + 1);
+    Inode->Size = Length;
+    Inode->DevType = TMFS_DEV_DYNLINK;
+    Dentry = TmfsCreateDentry((PCHAR)Name, Length, Inode, Directory);
+    TmfsDereferenceInode(Inode);
+    if (Dentry == NULL)
+    {
+        return;
+    }
+    if (!NT_SUCCESS(TmfsAddDentry(Directory, Dentry)))
+    {
+        TmfsDestroyDentry(Dentry);
+        return;
+    }
+    TmfsDereferenceDentry(Dentry);
+}
+
 VOID
 NTAPI
 TmLinuxProcInitialize(VOID)
 {
     ExInitializeFastMutex(&TmLinuxProcLock);
     TmfsOpenRefreshHook = TmLinuxProcRefresh;
+    TmfsDynamicLinkHook = TmLinuxProcDynamicLink;
 }
 
 static
@@ -726,8 +834,10 @@ TmLinuxProcSetProcess(
         else
         {
             TmLinuxProcAddFile(ProcDirectory, "mounts", TmLinuxProcMounts, sizeof(TmLinuxProcMounts) - 1,
-                               TMFS_DEV_NULL);
+                               TM_PROC_FILE_MOUNTS);
         }
+        TmLinuxProcAddDynamicLink(ProcDirectory, "self");
+        TmLinuxProcAddDynamicLink(ProcDirectory, "thread-self");
     }
     TmLinuxProcRemoveLocked(ProcDirectory, Name);
     if (NT_SUCCESS(TmfsCreateDirectory(ProcDirectory, Name, (ULONG)strlen(Name), 0555, &Directory)))
@@ -751,9 +861,10 @@ TmLinuxProcSetProcess(
             }
         }
         TmLinuxProcAddFile(Directory, "cmdline", Cmdline, CmdlineLength, TM_PROC_FILE_CMDLINE);
-        TmLinuxProcAddFile(Directory, "mounts", TmLinuxProcMounts, sizeof(TmLinuxProcMounts) - 1, TMFS_DEV_NULL);
+        TmLinuxProcAddFile(Directory, "mounts", TmLinuxProcMounts, sizeof(TmLinuxProcMounts) - 1,
+                           TM_PROC_FILE_MOUNTS);
         TmLinuxProcAddFile(Directory, "mountinfo", TmLinuxProcMountinfo, sizeof(TmLinuxProcMountinfo) - 1,
-                           TMFS_DEV_NULL);
+                           TM_PROC_FILE_MOUNTINFO);
         if (ExePath[0] == '/')
         {
             TmLinuxProcAddLink(Directory, "exe", ExePath);
