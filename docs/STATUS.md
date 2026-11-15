@@ -1,6 +1,32 @@
 # TimeOS Status
 
-## Current status (2026-11-14, latest): mounts, chroot and mount namespaces
+## Current status (2026-11-14, latest): Alpine's apk runs on TimeOS
+
+Done (test `tests/linux-abi/alpine_test.sh`, 19 checks, run by `alpine_run.c`;
+reference `alpine_host.sh` on Linux as user-namespace root, 19/19):
+
+- **Alpine 3.24.4 package manager on TimeOS, no network**: the minirootfs is
+  unpacked (checksums checked), `apk.static` (apk-tools 3.0.9) lists its 16
+  packages, verifies a package's RSA signature, installs a local package
+  (`apk add`: files, database, and the busybox **trigger script, which apk runs
+  in a chroot with /proc and /dev bound in** through `unshare(CLONE_NEWNS)`,
+  `mount`, `chroot`), and removes it again (`apk del`). Alpine's own
+  **dynamically linked** busybox, shell and `apk` run inside the root
+  (`chroot`). First run on TimeOS: 19/19, no kernel change needed.
+- `tests/linux-abi/run.sh --alpine DIR` runs it; `alpine_fetch.sh DIR` downloads
+  and checks the two files (never committed, `docs/THIRD_PARTY.md`).
+- **Networking proposal** `docs/design/linux-net.md` (AF_INET/AF_INET6 through
+  AFD from kernel mode), **waiting for the owner's approval**. In the run, apk
+  asked for one `AF_INET` socket and got the logged `-EAFNOSUPPORT`.
+
+**Verified** (QEMU, whole suite with `--alpine`): **RESULT: PASS**: Alpine
+19/19, `l18mount` 37/37, `l17calls` 92/92, `l16unix` 100/100, l0-l15 all 0,
+busybox 158/158 static and dynamic, terminal 22/22, package test 71/71, l8 0.
+
+Next: networking (after approval of `linux-net.md`), starting with NT
+networking in QEMU (step 0), then UDP/DNS, TCP, and `apk add` from a mirror.
+
+## Earlier (2026-11-14): mounts, chroot and mount namespaces
 
 Owner approved `docs/design/linux-fs-breadth.md` section 4. Done (test
 `tests/linux-abi/l18_mount.c`, 37 checks, same binary on Linux 7.3 under

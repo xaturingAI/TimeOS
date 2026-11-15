@@ -109,3 +109,18 @@ the build refuses a package archive with no source next to it.
 | `ntoskrnl/tmabi/tmabi_linux_at.c`, `tmabi_linux_event.c` (interval timers) | `*at` calls, `renameat2` flags, `setitimer`/`alarm` | the man pages of each call, UAPI `linux/fcntl.h`, `linux/time.h` (values only) |
 | `ntoskrnl/tmabi/tmvdso_core.c`, `tmvdso_code.h` | vDSO image: ELF layout, SysV hash table, symbol versions (`LINUX_2.6`); the functions' code is TimeOS's own | System V ABI (gABI) and its x86-64 supplement; LSB symbol versioning; `vdso(7)` for the symbol names and version |
 | `ntoskrnl/tmabi/tmabi_linux_fs.c`, `tmabi_linux_mmap.c`, `tmfs/` | `memfd_create` flags and file seals (`F_ADD_SEALS`, `F_SEAL_*`) | `memfd_create(2)`, `fcntl(2)`, UAPI `linux/memfd.h`, `linux/fcntl.h` (values only); behaviour checked against Linux 7.3 by `l10_memfd.c` |
+
+## Alpine Linux test files (downloaded at test time, never committed)
+
+`tests/linux-abi/alpine_fetch.sh` downloads two files from the Alpine mirror
+for the Alpine package manager test; they are embedded only into the test
+program on the test CD, not into the TimeOS image, and are not stored in the
+repository.
+
+| File | Version | Licence | SHA-256 |
+|---|---|---|---|
+| `alpine-minirootfs-3.24.4-x86_64.tar.gz` | Alpine 3.24.4 | the licences of its packages (musl MIT, busybox GPL-2.0-only, apk-tools GPL-2.0-only, OpenSSL Apache-2.0, zlib, ...) | `cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012` |
+| `apk-tools-static-3.0.9-r0.apk` | apk-tools 3.0.9 | GPL-2.0-only | `0a1a0682375f66a83b7b903f6e4638ccfe312547d50d336b5f2be9fc391281be` |
+
+Shipping either in the image would need the source to go with it (GPL), like
+the LinuxBase packages.

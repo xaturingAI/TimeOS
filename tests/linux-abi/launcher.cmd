@@ -118,6 +118,13 @@ if not exist %D%\l8run.exe goto afterl8
 "%DBG%" TMTEST_RC l8 %ERRORLEVEL%
 :afterl8
 
+rem Alpine package manager test (run.sh --alpine DIR)
+if not exist %D%\alprun.exe goto afteralp
+"%DBG%" TMTEST_CASE alprun
+%D%\alprun.exe
+"%DBG%" TMTEST_RC alprun %ERRORLEVEL%
+:afteralp
+
 rem After bbrun the applets exist in /bin, so the shell can run them.
 if not exist %D%\busybox.exe goto term
 "%DBG%" TMTEST_CASE busybox sh -c external

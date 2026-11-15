@@ -3,7 +3,12 @@
 # run tests/linux-abi/launcher.cmd through the boot-time app launcher, and
 # print the serial log lines between TMTEST_BEGIN and TMTEST_DONE.
 #
-# Usage: tests/linux-abi/run.sh [--busybox PATH] [--dyn-busybox PATH] [--out DIR] [--timeout SECONDS] [--iso PATH]
+# Usage: tests/linux-abi/run.sh [--busybox PATH] [--dyn-busybox PATH] [--alpine DIR] [--out DIR]
+#                               [--timeout SECONDS] [--iso PATH]
+#
+# --alpine DIR: also run the Alpine package manager test (alpine_test.sh,
+# alpine_run.c) with the files tests/linux-abi/alpine_fetch.sh DIR downloads;
+# its reference is tests/linux-abi/alpine_host.sh on real Linux.
 #
 # Cases: l0 (system calls), l2fork (fork and wait), l3exec (execve), l4signal
 # (signal frames, signals at any time, faults), l5threads (clone threads,
@@ -42,12 +47,14 @@ ISO="$ROOT/output-Clang-amd64-debug/bootcd.iso"
 OUT="${TMPDIR:-/tmp}/timeos-linux-abi"
 BUSYBOX=""
 DYNBUSYBOX=""
+ALPINE=""
 TIMEOUT=900
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --busybox) BUSYBOX="$2"; shift 2 ;;
         --dyn-busybox) DYNBUSYBOX="$2"; shift 2 ;;
+        --alpine) ALPINE="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --iso) ISO="$2"; shift 2 ;;
@@ -123,6 +130,14 @@ gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
 cp "$HERE/pkg_test.sh" "$OUT/pkg_script.bin"
 gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -Wa,-I"$OUT" -o "$OUT/disk/pkgrun.exe" "$HERE/pkg_run.c"
+# Alpine package manager test, only with --alpine
+if [ -n "$ALPINE" ]; then
+    cp "$HERE/alpine_test.sh" "$OUT/alpine_script.bin"
+    cp "$ALPINE/minirootfs.tar.gz" "$OUT/alpine_rootfs.bin"
+    cp "$ALPINE/apk-tools-static.apk" "$OUT/alpine_apk.bin"
+    gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+        -Wa,-I"$OUT" -o "$OUT/disk/alprun.exe" "$HERE/alpine_run.c"
+fi
 mkisofs -quiet -J -R -V TMTEST -o "$OUT/tmtest.iso" "$OUT/disk"
 
 KVM=()
@@ -187,6 +202,9 @@ if grep -aq 'TMTEST_CASE term' "$OUT/serial.log"; then
     fi
 fi
 echo "LinuxBase package test: $(grep -a 'PKG DONE' "$OUT/tests.log" | sed 's/.*PKG DONE/summary:/' || true)"
+if [ -f "$OUT/disk/alprun.exe" ]; then
+    echo "Alpine apk test: $(grep -a 'ALP DONE' "$OUT/tests.log" | sed 's/.*ALP DONE/summary:/' || true)"
+fi
 echo "dynamic busybox shell test: $(grep -ac 'BBD ok ' "$OUT/tests.log") ok," \
      "$(grep -ac 'BBD FAIL ' "$OUT/tests.log") failed," \
      "$(grep -a 'BBD DONE' "$OUT/tests.log" | sed 's/.*BBD DONE/summary:/' || true)"
@@ -199,6 +217,7 @@ else
     echo "RESULT: FAIL (AT_RANDOM of two programs: '$A1' '$A2')"; [ $STATUS -ne 0 ] || STATUS=1
 fi
 [ -f "$OUT/disk/l8run.exe" ] && CASES="$CASES l8"
+[ -f "$OUT/disk/alprun.exe" ] && CASES="$CASES alprun"
 for CASE in $CASES; do
     RC="$(grep -a "TMTEST_RC $CASE " "$OUT/tests.log" | sed 's/.*TMTEST_RC [^ ]* //' | tr -d '\r' | head -1)"
     # bbrun fails with 100 when there is no busybox at all: not a test failure
