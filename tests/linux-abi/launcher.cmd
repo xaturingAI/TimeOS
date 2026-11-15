@@ -118,6 +118,11 @@ if not exist %D%\l8run.exe goto afterl8
 "%DBG%" TMTEST_RC l8 %ERRORLEVEL%
 :afterl8
 
+rem Command survey (cmd_probe.sh): reports, never fails
+"%DBG%" TMTEST_CASE probrun
+%D%\probrun.exe
+"%DBG%" TMTEST_RC probrun %ERRORLEVEL%
+
 rem Alpine package manager test (run.sh --alpine DIR)
 if not exist %D%\alprun.exe goto afteralp
 "%DBG%" TMTEST_CASE alprun

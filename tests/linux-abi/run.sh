@@ -130,6 +130,10 @@ gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
 cp "$HERE/pkg_test.sh" "$OUT/pkg_script.bin"
 gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -Wa,-I"$OUT" -o "$OUT/disk/pkgrun.exe" "$HERE/pkg_run.c"
+# command survey (not pass/fail): everyday commands with the image's packages
+cp "$HERE/cmd_probe.sh" "$OUT/probe_script.bin"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -Wa,-I"$OUT" -o "$OUT/disk/probrun.exe" "$HERE/probe_run.c"
 # Alpine package manager test, only with --alpine
 if [ -n "$ALPINE" ]; then
     cp "$HERE/alpine_test.sh" "$OUT/alpine_script.bin"
@@ -202,6 +206,7 @@ if grep -aq 'TMTEST_CASE term' "$OUT/serial.log"; then
     fi
 fi
 echo "LinuxBase package test: $(grep -a 'PKG DONE' "$OUT/tests.log" | sed 's/.*PKG DONE/summary:/' || true)"
+echo "command survey: $(grep -a 'CMD DONE' "$OUT/tests.log" | sed 's/.*CMD DONE/summary:/' || true)"
 if [ -f "$OUT/disk/alprun.exe" ]; then
     echo "Alpine apk test: $(grep -a 'ALP DONE' "$OUT/tests.log" | sed 's/.*ALP DONE/summary:/' || true)"
 fi

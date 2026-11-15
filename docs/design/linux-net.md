@@ -1,7 +1,21 @@
 # Design: Linux networking (AF_INET, AF_INET6) on the NT network stack (roadmap step 8)
 
-Status: **proposal for the owner** (AGENTS.md section 5: no big implementation
-before approval). Written 2026-11-14.
+Status: **approved 2026-11-14** (AFD from kernel mode as the transport; test
+both e1000e and virtio-net; raw sockets stay `-EPERM` until users and jails).
+Written 2026-11-14.
+
+**Step 0 done 2026-11-15** (`tests/net/run.sh --model e1000e|virtio-net-pci`):
+with both cards the NT side gets a DHCP lease from QEMU (10.0.2.15, gateway
+10.0.2.2, DNS 10.0.2.3) and `ping` reaches the gateway and loopback. e1000e
+(Intel 82574L) stands for real hardware, virtio-net for VMs.
+
+**Real hardware** (checked 2026-11-15): Linux networking sits on AFD, so any
+card with an NT driver works for Linux programs. Driver coverage is the gap:
+`e1000e` covers Intel chips up to the 82574/82579 and one I219; there is no
+driver for Realtek RTL8111/8168/8125 (the most common wired chip, and the one
+in the development PC), Intel I225/I226, or Intel/Qualcomm/Realtek PCIe Wi-Fi.
+`usbrndis` (phone USB tethering) exists and is the near-term fallback. A
+Realtek driver is proposed as a separate workstream (owner decision pending).
 
 ## 1. Why
 

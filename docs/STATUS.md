@@ -1,6 +1,36 @@
 # TimeOS Status
 
-## Current status (2026-11-14, latest): Alpine's apk runs on TimeOS
+## Current status (2026-11-15, latest): command survey; NT networking works in QEMU
+
+**Command survey** (`tests/linux-abi/cmd_probe.sh`, run by `probe_run.c`; run.sh
+reports it, it never fails the run; `tests/linux-abi/quick.sh` runs a few cases
+alone): **146 of 161 everyday commands work** with their output checked
+(GNU coreutils 9.12 and bash 5.3 first in PATH, busybox 1.35 for the rest:
+files, text, archives, processes, system information, adduser/deluser,
+chroot, unshare, tmpfs mounts). Not working, by cause:
+- no networking: `ip`, `ifconfig`, `ping`, `wget`, `nc`, `hostname -i`;
+- missing `/proc` files: `top` (`/proc/stat`), `sysctl` (`/proc/sys`),
+  `fdisk -l` (`/proc/partitions`; busybox segfaults without it);
+- missing calls: `mkfifo` (`mknod`), `dmesg` (`syslog`);
+- users not implemented: `su otheruser` (`setgroups`);
+- packaging: `xz` (busybox only decompresses);
+- probe bug: `pkill -f` matched its own shell (fixed: `pkill -x`).
+
+**Networking step 0 passed** (`tests/net/run.sh`): with e1000e and with
+virtio-net the NT side gets a DHCP lease from QEMU (10.0.2.15), pings the
+gateway and loopback, and `nslookup example.com` resolves through QEMU's DNS.
+The owner approved `docs/design/linux-net.md` (AFD from kernel mode). Real
+hardware: no NT driver yet for Realtek RTL8111/8168/8125 or common Wi-Fi (the
+development PC has an RTL8168 and a QCA6174); see the design doc.
+
+**Seen once, not reproduced**: during one full suite run the whole VM froze
+about 12 minutes in, in the middle of a kernel debug line (two later runs of
+the same survey finished). `l9sys`'s rseq preemption check failed once under
+load and passes alone (timing-dependent). Both need follow-up.
+
+Next: networking step 1 (UDP and DNS for Linux programs through AFD).
+
+## Earlier (2026-11-14): Alpine's apk runs on TimeOS
 
 Done (test `tests/linux-abi/alpine_test.sh`, 19 checks, run by `alpine_run.c`;
 reference `alpine_host.sh` on Linux as user-namespace root, 19/19):
