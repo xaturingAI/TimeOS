@@ -1,0 +1,111 @@
+# Third-party sources
+
+Every value, layout, or piece of code taken from outside this tree is listed
+here (AGENTS.md section 2, rule 9).
+
+## Linux UAPI (values and struct layouts only, no code)
+
+Source: Linux kernel UAPI headers, x86-64. License: GPL-2.0 WITH
+Linux-syscall-note (the note explicitly allows use of these interface
+definitions by programs that use the kernel ABI). Only numeric constants and
+structure layouts are used; no Linux source code is copied.
+
+Pinned Linux version: **not yet confirmed by the owner** (see
+`docs/LINUX_COMPAT.md`). The values below are stable across all 6.x kernels.
+
+| Used in | What | UAPI header |
+|---------|------|-------------|
+| `ntoskrnl/tmabi/tmabi_linux_internal.h` | `AT_*` auxiliary vector types, `Elf64_auxv_t` layout (16 bytes) | `include/uapi/linux/auxvec.h`, `arch/x86/include/uapi/asm/auxvec.h` |
+| `ntoskrnl/tmabi/tmabi_linux_internal.h` | `Elf64_Phdr` layout (56 bytes) | `include/uapi/linux/elf.h` |
+| `ntoskrnl/tmabi/tmabi_linux_internal.h` | `struct sock_filter`, `struct sock_fprog` | `include/uapi/linux/filter.h` |
+| `ntoskrnl/tmabi/tmabi_linux_internal.h` | `SA_SIGINFO`, `SA_RESTORER`, `SA_NODEFER`, `SA_RESETHAND` | `arch/x86/include/uapi/asm/signal.h`, `include/uapi/asm-generic/signal-defs.h` |
+| `ntoskrnl/tmabi/tmabi_linux.c` | kernel `struct sigaction` layout (handler, flags, restorer, mask: 4 x 8 bytes) | `arch/x86/include/uapi/asm/signal.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | x86-64 `struct stat` layout (144 bytes), `S_IF*` mode bits | `arch/x86/include/uapi/asm/stat.h`, `include/uapi/linux/stat.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | `AT_FDCWD`, `AT_SYMLINK_NOFOLLOW`, `AT_EACCESS`, `AT_NO_AUTOMOUNT`, `AT_EMPTY_PATH` | `include/uapi/linux/fcntl.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c`, `ntoskrnl/tmfs/tmfs_fd.c` | `O_ACCMODE`, `O_APPEND`, `O_NONBLOCK`, `O_CLOEXEC`, `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_SETFL`, `F_DUPFD_CLOEXEC`, `FD_CLOEXEC` | `include/uapi/asm-generic/fcntl.h`, `include/uapi/linux/fcntl.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | errno values | `include/uapi/asm-generic/errno-base.h`, `errno.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | device numbers for `/dev/null` (1:3), `zero` (1:5), `urandom` (1:9), `tty` (5:0), `ptmx` (5:2) | `Documentation/admin-guide/devices.txt` |
+| `ntoskrnl/tmabi/tmabi_linux.c` | x86-64 syscall numbers | `arch/x86/entry/syscalls/syscall_64.tbl` |
+| `boot/tminit/tm-ntsession.c` | x86-64 syscall numbers for `read`, `write`, `open`, `close`, `lseek`, `nanosleep`, `exit_group`; `O_RDWR` | `arch/x86/entry/syscalls/syscall_64.tbl`, `include/uapi/asm-generic/fcntl.h` |
+
+| `ntoskrnl/tmabi/tmabi_linux_signal.c` | signal numbers (`SIGKILL`, `SIGPIPE`, `SIGCHLD`, `SIGCONT`, `SIGSTOP`, `SIGTSTP`, `SIGTTIN`, `SIGTTOU`, `SIGURG`, `SIGWINCH`), `SA_RESTART` | `arch/x86/include/uapi/asm/signal.h`, `include/uapi/asm-generic/signal-defs.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | `struct sysinfo` layout for x86-64 (112 bytes) | `include/uapi/linux/sysinfo.h` |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | `UTIME_NOW`, `UTIME_OMIT`, `struct timespec` (2 x 8 bytes) | `include/linux/stat.h` values as documented in `utimensat(2)`, `include/uapi/linux/time_types.h` |
+| `ntoskrnl/tmabi/tmabi_linux_exec.c` | `#!` rules: 256 byte first line, one optional argument, 4 levels | `execve(2)` manual page (behaviour only) |
+| `ntoskrnl/tmabi/tmabi_linux_proc.c` | `/proc/<pid>/stat` field order (52 fields), `status` line names | `proc(5)` manual page (format only, no kernel source) |
+| `tests/linux-abi/bb_run.c` | x86-64 syscall numbers for `write`, `open`, `close`, `access`, `fork`, `execve`, `wait4`, `exit_group`; `O_WRONLY`, `O_CREAT`, `O_TRUNC` | `arch/x86/entry/syscalls/syscall_64.tbl`, `include/uapi/asm-generic/fcntl.h` |
+
+| `ntoskrnl/tmabi/tmabi_linux_tty.c` | `struct termios` (36 bytes), `termios2` (44), `struct winsize`; `c_iflag`/`c_oflag`/`c_cflag`/`c_lflag` bits; `c_cc` indices; `TCGETS`...`TIOCGSID` request numbers | `asm-generic/termbits.h`, `asm-generic/termbits-common.h`, `asm-generic/termios.h`, `asm-generic/ioctls.h` (read from the build host's `/usr/include`) |
+| `ntoskrnl/tmabi/tmabi_linux_internal.h`, `tmabi_linux_process.c`, `tmabi_linux_signal.c` | `struct sigcontext` (x86-64, 256 bytes), `struct _fpstate_64` (512 bytes, `fxsave` layout), `struct ucontext`, `stack_t`; signal frame order (return address, ucontext, siginfo) | `asm/sigcontext.h`, `asm-generic/ucontext.h`, `asm-generic/signal.h`; frame order from `sigreturn(2)` and observed behaviour (`tests/linux-abi/l4_signal.c` on real Linux) |
+| `ntoskrnl/tmabi/tmabi_linux_thread.c` | `CLONE_*` flag values, `struct clone_args` layout (clone3) | `include/uapi/linux/sched.h` (values and layout only), `clone(2)` |
+| `ntoskrnl/tmabi/tmabi_linux_thread.c` (robust list), `tmabi_linux_signal.c` (sigaltstack) | `struct robust_list_head` layout, `FUTEX_WAITERS`, `FUTEX_OWNER_DIED`, `FUTEX_TID_MASK`; `stack_t` layout, `SS_ONSTACK`, `SS_DISABLE`, `SS_AUTODISARM`, `MINSIGSTKSZ`, `SA_ONSTACK` | `include/uapi/linux/futex.h`, `asm-generic/signal-defs.h`, `include/uapi/linux/signal.h` (values only); `set_robust_list(2)`, `sigaltstack(2)`, kernel documentation `robust-futex-ABI` (behaviour, not code) |
+| `ntoskrnl/tmabi/tmabi_linux_signal.c`, `tmabi_linux_process.c`, `tmabi_linux_event.c` (sender details) | `SI_USER`, `SI_KERNEL`, `SI_TKILL`, `CLD_*` values; `siginfo_t` offsets of `si_pid`, `si_uid`, `si_status`; `struct signalfd_siginfo` offsets | `asm-generic/siginfo.h`, `include/uapi/linux/signalfd.h` (values and layout only); checked with `tests/linux-abi/l4_signal.c` on real Linux |
+| `ntoskrnl/tmabi/tmabi_linux_futex.c` | `FUTEX_*` operations and flags, `FUTEX_OP` encoding for `FUTEX_WAKE_OP` | `include/uapi/linux/futex.h` (values only), `futex(2)` |
+| `ntoskrnl/tmabi/tmabi_linux_process.c` (`TmLinuxHandleUserException`) | `si_code` values `SEGV_MAPERR`, `SEGV_ACCERR`, `BUS_ADRALN`, `FPE_INTDIV`, `FPE_FLT*`, `ILL_ILLOPN`, `TRAP_TRACE`, `SI_KERNEL`; `si_addr` offset; x86 exception vectors and page-fault error code bits as Linux reports them in `sigcontext` | `asm-generic/siginfo.h` (values only), Intel SDM vol. 3 (vectors, error code); checked on real Linux with `tests/linux-abi/l4_signal.c` |
+| `ntoskrnl/tmabi/tmabi_linux_fork.c` | wait status words for stopped (`sig << 8 | 0x7f`) and continued (`0xffff`) children; `CLD_STOPPED`, `CLD_CONTINUED` | `wait(2)`, `asm-generic/siginfo.h` |
+| `tests/linux-abi/l4_signal.c` | syscall numbers, `SA_RESTORER`, `SA_SIGINFO`, ucontext offsets | as above |
+
+**To do:** confirm each value against the pinned version's headers once the
+owner pins it, and replace this note with the exact version and file hashes.
+
+## Test-only binaries (not in the tree)
+
+| Binary | Source | License | Use |
+|--------|--------|---------|-----|
+| busybox 1.35.0 static, x86_64 musl | https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox (sha256 `6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348`) | GPL-2.0 | Passed to `tests/linux-abi/run.sh --busybox` and put on a temporary test CD. Never committed or shipped in the ISO. |
+| busybox 1.35.0, dynamically linked against musl | Built by `tests/linux-abi/build_l8.sh` from the pinned source archive of `LinuxBase/applications/busybox` (busybox `defconfig`, `CONFIG_TC` off), with the build host's `musl-gcc` | GPL-2.0 | Embedded in `l8run.exe` on the temporary test CD (dynamic linking test). Never committed or shipped in the ISO. |
+| musl `libc.so` (the musl dynamic loader `ld-musl-x86_64.so.1`), build host version (tested: musl 1.2.6) | The build host's musl package, found through `musl-gcc`'s spec file | MIT | Embedded in `l8run.exe` on the temporary test CD and written to `/lib/ld-musl-x86_64.so.1` in TimeOS's in-memory root by the test. Never committed or shipped in the ISO. |
+| glibc `ld-linux-x86-64.so.2` and `libc.so.6`, build host version (tested: glibc 2.44) | The build host's `/lib64/ld-linux-x86-64.so.2` and `libc.so.6` (found with `gcc -print-file-name`) | LGPL-2.1-or-later | Embedded in `l8run.exe` on the temporary test CD; written to `/lib64` and `/tmp/l8g` in TimeOS's in-memory root by the test. Never committed or shipped in the ISO. |
+
+## LinuxBase packages (downloaded at build time, never committed)
+
+Recipes in `LinuxBase/applications/<package>/package.conf`; downloaded by
+`LinuxBase/fetch.sh` into the build folder and checked against the pinned
+sha256.
+
+| Package | Files | License | Owner approval |
+|---------|-------|---------|----------------|
+| busybox 1.35.0 | binary `https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox` (sha256 `6e123e7f...1348`), source `https://busybox.net/downloads/busybox-1.35.0.tar.bz2` (sha256 `faeeb244...a694`, matches busybox.net's published `.sha256`), build configuration `.../1.35.0-x86_64-linux-musl/config` (sha256 `bc04f022...57a6`) | GPL-2.0-only | Shipping in images approved by the owner on 2026-11-12, with the source; the image carries the source archive and the configuration in `\Windows\TimeOS\linux\src\busybox` |
+
+### Built from source by LinuxBase/build.sh (2026-11-14)
+
+Shipped only when listed in `TM_LINUXBASE_ARCHIVES` (default empty). The
+image carries each source archive in `\Windows\TimeOS\linux\src\<package>`;
+the build refuses a package archive with no source next to it.
+
+| Package | Source and how it was checked | License | Owner approval |
+|---------|-------------------------------|---------|----------------|
+| GNU coreutils 9.12 | `https://ftp.gnu.org/gnu/coreutils/coreutils-9.12.tar.xz`, sha256 `a4801985...e210`; GNU signature checked with gnu-keyring.gpg (key 6C37DC12121A5006BC1DB804DF6FD971306037D9) | GPL-3.0-or-later | **Owner to confirm** |
+| GNU bash 5.3 | `https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz`, sha256 `0d5cd869...31ba`; GNU signature checked (key 7C0135FB088AAF6C66C650B9BB5869F064EA74AB) | GPL-3.0-or-later | **Owner to confirm** |
+| musl 1.2.6 (musl-dev: headers, libc.a, crt*.o) | `https://musl.libc.org/releases/musl-1.2.6.tar.gz`, sha256 `d585fd3b...512a`; release signature checked with musl.pub (key 56BCDB593020450F) | MIT | **Owner to confirm** |
+| tcc (tinycc development line, commit d9d02c56401e, 2026-07-14; reports 0.9.28rc) | Alpine's archive of that commit, `https://dev.alpinelinux.org/archive/tcc/tcc-d9d02c56...tar.gz`, sha256 `b25f68a4...37ae`; its SHA-512 matches Alpine's APKBUILD (aports community/tcc). The 0.9.27 release was tried first: its static links of musl programs crash, and it has no published signature | LGPL-2.1-or-later | **Owner to confirm** |
+
+## Optional third-party program supplied by the builder
+
+| Program | Source | License | Use | Owner approval |
+|---------|--------|---------|-----|----------------|
+| busybox (any static x86-64 build; tested with the 1.35.0 musl binary in the table above) | Not in this repository and not downloaded by the build. The builder passes a path with `TM_BUSYBOX_BINARY` | GPL-2.0 | Copied unchanged into the boot image (`TimeOS/linux/rootbin/busybox`) and to `/bin/busybox` at boot. Default: option empty, nothing shipped. No busybox code is in the tree | **Needed before an image with busybox is given to anyone else:** GPL-2.0 requires offering the busybox source with it |
+| busybox 1.35.0 linked dynamically against musl (2026-11-14) | Built by `LinuxBase/build-busybox-dynamic.sh` from the pinned source above (busybox `defconfig`, `CONFIG_TC` and `CONFIG_STATIC` off) with the build host's `musl-gcc`; passed with `TM_BUSYBOX_BINARY` | GPL-2.0-only | As above; the image carries the source archive and the exact build configuration (`busybox-dynamic.config`) in `\Windows\TimeOS\linux\src\busybox` | Same approval as busybox (2026-11-12); the dynamic build is new, owner to confirm |
+| musl's dynamic loader (`libc.so`, tested with musl 1.2.6 from the build host) | Not in this repository. The builder passes its path with `TM_MUSL_LOADER` (`LinuxBase/build-busybox-dynamic.sh` copies the host's) | MIT (musl `COPYRIGHT`) | Copied unchanged into the boot image (`TimeOS/linux/rootlib/ld-musl-x86_64.so.1`) and to `/lib/ld-musl-x86_64.so.1` at boot. musl's `COPYRIGHT` is shipped in `\Windows\TimeOS\linux\src\musl` (the build warns when it cannot find it). Default: option empty | **Owner to confirm** shipping it (MIT: only the notice must go with it) |
+
+## Shipped third-party programs
+
+| Program | Source | License | Use | Owner approval |
+|---------|--------|---------|-----|----------------|
+| Dinit 0.23.0 (tag `v0.23.0`, commit `1da9c8f`), with the bundled Dasynq event loop library | https://github.com/davmac314/dinit, as the feed `dinit` in `feeds.conf.default`, checked out to `submodules/dinit` (not part of this repository) | Apache-2.0 (`LICENSE` in the checkout) | TimeOS init and service manager, run as a Linux-personality process. Built unmodified by `boot/tminit/build-dinit.sh` with `boot/tminit/mconfig.TimeOS`, and placed in the image only when `ENABLE_TM_DINIT` is on (off by default). | Approved by the owner on 2026-11-12 (feed, like Mesa). |
+| glibc and libstdc++ (host versions), linked statically into the Dinit binaries | The build host's toolchain | LGPL-2.1-or-later (glibc), GPL-3.0-or-later with the GCC Runtime Library Exception (libstdc++) | Only inside the Dinit binaries above. Static linking of LGPL code requires that the Dinit objects or sources stay available for relinking; they are. | Not yet reviewed by the owner. A musl build would avoid it. |
+
+## Algorithms implemented from specifications (no code copied)
+
+| File | Algorithm | Specification |
+|------|-----------|---------------|
+| `ntoskrnl/tmabi/tmrandom_core.c` | ChaCha20 block function | RFC 8439 section 2.3 |
+| `ntoskrnl/tmabi/tmrandom_core.c` | BLAKE2s-256 (unkeyed) | RFC 7693 |
+| `ntoskrnl/tmabi/tmrandom_core.c` | fast-key-erasure generator | D. J. Bernstein, "Fast-key-erasure random-number generators" (2017), described design only |
+| `ntoskrnl/tmabi/tmabi_linux_thread.c` | rseq registration and abort rules | `rseq(2)`, UAPI `linux/rseq.h` (values only) |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c` | `struct statx` layout | UAPI `linux/stat.h` (layout and values only) |
+| `ntoskrnl/tmabi/tmcpio_core.c` | cpio "newc" archive reader | `cpio(5)` format description |
+| `ntoskrnl/tmabi/tmabi_linux_lock.c` | `flock`, POSIX and OFD record locks | `flock(2)`, `fcntl(2)`, UAPI `asm-generic/fcntl.h` (values, `struct flock` layout) |
+| `ntoskrnl/tmabi/tmabi_linux_at.c`, `tmabi_linux_event.c` (interval timers) | `*at` calls, `renameat2` flags, `setitimer`/`alarm` | the man pages of each call, UAPI `linux/fcntl.h`, `linux/time.h` (values only) |
+| `ntoskrnl/tmabi/tmvdso_core.c`, `tmvdso_code.h` | vDSO image: ELF layout, SysV hash table, symbol versions (`LINUX_2.6`); the functions' code is TimeOS's own | System V ABI (gABI) and its x86-64 supplement; LSB symbol versioning; `vdso(7)` for the symbol names and version |
+| `ntoskrnl/tmabi/tmabi_linux_fs.c`, `tmabi_linux_mmap.c`, `tmfs/` | `memfd_create` flags and file seals (`F_ADD_SEALS`, `F_SEAL_*`) | `memfd_create(2)`, `fcntl(2)`, UAPI `linux/memfd.h`, `linux/fcntl.h` (values only); behaviour checked against Linux 7.3 by `l10_memfd.c` |
