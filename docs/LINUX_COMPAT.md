@@ -199,16 +199,35 @@ through AFD (`docs/design/linux-net.md`, section 3.2a for how). Run with
 | `/etc/resolv.conf`, `/etc/hosts` | done | generated from the NT settings (DHCP DNS); a program that writes the file keeps it |
 | `/proc/net/*`, interface `ioctl`s, netlink | ENOSYS / missing | networking step 4 and L9 |
 
-Known failure: **a TCP port stays in use after its listening socket is
-closed** (`l20` "port is free after closing a listener"; a new `connect` to
-it even succeeds). The personality closes the AFD endpoint; the listener
-survives in the NT TCP driver (`drivers/network/tcpip`), so Windows programs
-are probably affected too. Not fixed yet.
+Fixed 2026-11-20: **a TCP port stayed in use after its listening socket was
+closed** (`l20` "port is free after closing a listener"; now 63/63). AFD's
+bind returns a second handle to the TDI address object in the caller's handle
+table (MSAFD keeps it and closes it in `closesocket`); the personality never
+closed it, so the address object, its port and the TCP listener lived until
+the process exited. The personality now closes it right after the bind.
+Windows programs were not affected.
 
 Programs checked: busybox `nslookup`, `wget` (1 MiB, checksum), Alpine
 `apk.static` 3.0.9 `update`/`add` (with a dependency)/`del` from an HTTP
 repository (`tests/net/apk_net.sh`, 12/12, same on Linux), on both e1000e and
 virtio-net.
+
+## System-wide /proc files and /sys/devices/system/cpu (2026-11-20, test `l21_procsys.c`, 51 checks; the same binary on Linux 7.3 is the reference)
+
+Implemented in `ntoskrnl/tmabi/tmabi_linux_procsys.c`; regenerated each time
+the file is opened. The test checks formats and that values agree with each
+other (`sched_getaffinity`, `sysinfo`, a fork), not the values themselves.
+
+| File | Status | Notes |
+|---|---|---|
+| `/proc/meminfo` | partial | `MemTotal`, `MemFree`, `MemAvailable` (= free pages), `CommitLimit`, `Committed_AS`, `Hugepagesize` real; the other 24 listed keys are 0 (no source yet); Linux's layout (key to column 16, value 8 wide) |
+| `/proc/cpuinfo` | partial | one block per CPU from CPUID and the KPRCB (vendor, family, model, stepping, model name, MHz, L2 size, flags, clflush, address sizes); AVX-family flags only when XCR0 enables the state, as Linux; topology simplified (one package, one thread per core); `bogomips` = 2 x MHz; no `microcode`, `bugs`, `vmx flags` lines |
+| `/proc/stat` | partial | per-CPU user, system, idle, irq, softirq (NT DPC time) in USER_HZ; `nice`, `iowait`, `steal`, `guest` 0; `intr` total only; `ctxt`, `btime` real; `processes` counts Linux forks and threads since boot; `procs_running` counts busy CPUs (ready threads not counted); `procs_blocked` 0 |
+| `/proc/uptime` | done | idle is the sum over CPUs, as Linux |
+| `/proc/loadavg` | partial | load averages are 0.00 (not measured yet; `sysinfo` says 0 as well); running/total threads and last pid real |
+| `/proc/filesystems` | done | the types `mount` accepts: sysfs, tmpfs, proc, devtmpfs, devpts |
+| `/sys/devices/system/cpu/{online,possible,present}`, `cpu<N>/` | done | `cpu<N>/online` for N > 0 |
+| `/proc/sys`, `/proc/partitions`, `/proc/net`, `/proc/kmsg` | missing | `sysctl`, `fdisk -l`, `ip`, `dmesg` still fail |
 
 ## AF_UNIX sockets (2026-11-14, test `l16_unix.c`, 100 checks; the same binary on Linux 7.3 is the reference)
 

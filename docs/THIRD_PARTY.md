@@ -132,3 +132,11 @@ keys in the minirootfs and every package against it) and the packages
 `tree` (GPL-2.0-or-later), `jq` (MIT) and `oniguruma` (BSD-2-Clause). They
 are served to the test VM over HTTP by `tests/net/inet_run.sh`, never put in
 the image or the repository.
+
+## Formats of /proc/meminfo, cpuinfo, stat, uptime, loadavg (2026-11-20)
+
+`ntoskrnl/tmabi/tmabi_linux_procsys.c` writes these files in the layout
+described by the proc(5) manual page and seen in the output of the files on
+Linux 7.3 (column widths, field order). CPU flag names are the names Linux
+prints for the CPUID feature bits; the bits are from the Intel SDM and the AMD
+APM. No Linux source was used or copied.

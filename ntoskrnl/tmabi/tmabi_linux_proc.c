@@ -344,6 +344,10 @@ TmLinuxProcRefresh(
         TmLinuxInetRefreshEtc(Dentry);
         return;
     }
+    if (TmLinuxProcSysRefresh(Dentry))
+    {
+        return;
+    }
     if (Inode != NULL && Inode->DevType == TM_PROC_FILE_MAPS)
     {
         TmLinuxProcRefreshMaps(Dentry);
@@ -596,6 +600,17 @@ TmLinuxProcAddFile(
     TmfsDereferenceDentry(Dentry);
 }
 
+VOID
+TmLinuxProcCreateFile(
+    _In_ PTMFS_DENTRY Directory,
+    _In_ PCSTR Name,
+    _In_reads_bytes_(Length) const VOID *Bytes,
+    _In_ ULONG Length,
+    _In_ TMFS_DEV_TYPE Kind)
+{
+    TmLinuxProcAddFile(Directory, Name, Bytes, Length, Kind);
+}
+
 static
 VOID
 TmLinuxProcAddMaps(
@@ -773,6 +788,7 @@ TmLinuxProcThread(
     {
         if (Add)
         {
+            TmLinuxProcSysNoteTask(Tid);
             TmLinuxProcAddTaskLocked(ProcessDirectory, Process, Tid);
         }
         else if ((Task = TmfsLookupDentry(ProcessDirectory, "task", 4)) != NULL)
@@ -843,6 +859,7 @@ TmLinuxProcSetProcess(
         }
         TmLinuxProcAddDynamicLink(ProcDirectory, "self");
         TmLinuxProcAddDynamicLink(ProcDirectory, "thread-self");
+        TmLinuxProcSysAddLocked(ProcDirectory);
     }
     TmLinuxProcRemoveLocked(ProcDirectory, Name);
     if (NT_SUCCESS(TmfsCreateDirectory(ProcDirectory, Name, (ULONG)strlen(Name), 0555, &Directory)))
@@ -893,6 +910,7 @@ TmLinuxProcForkProcess(
     ULONG CmdlineLength = 0;
     CHAR Name[16];
 
+    TmLinuxProcSysNoteTask((ULONG)(ULONG_PTR)Child->UniqueProcessId);
     if (!NT_SUCCESS(TmLinuxProcOpenDirectory(&ProcDirectory)))
     {
         return;

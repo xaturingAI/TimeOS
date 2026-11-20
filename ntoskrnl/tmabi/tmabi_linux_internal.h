@@ -376,6 +376,18 @@ VOID TmLinuxProcForkProcess(_In_ PEPROCESS Parent, _In_ PEPROCESS Child);
 VOID TmLinuxProcRemoveProcess(_In_ PEPROCESS Process);
 VOID TmLinuxProcThread(_In_ PEPROCESS Process, _In_ ULONG Tid, _In_ BOOLEAN Add);
 
+/* System-wide /proc files (tmabi_linux_procsys.c); TMFS_INODE.DevType tags */
+#define TM_PROC_FILE_MEMINFO ((TMFS_DEV_TYPE)0x77)
+#define TM_PROC_FILE_CPUINFO ((TMFS_DEV_TYPE)0x78)
+#define TM_PROC_FILE_SYSSTAT ((TMFS_DEV_TYPE)0x79)
+#define TM_PROC_FILE_UPTIME  ((TMFS_DEV_TYPE)0x7A)
+#define TM_PROC_FILE_LOADAVG ((TMFS_DEV_TYPE)0x7B)
+VOID TmLinuxProcCreateFile(_In_ PTMFS_DENTRY Directory, _In_ PCSTR Name,
+                           _In_reads_bytes_(Length) const VOID *Bytes, _In_ ULONG Length, _In_ TMFS_DEV_TYPE Kind);
+VOID TmLinuxProcSysAddLocked(_In_ PTMFS_DENTRY ProcDirectory);
+BOOLEAN TmLinuxProcSysRefresh(_In_ PTMFS_DENTRY Dentry);
+VOID TmLinuxProcSysNoteTask(_In_ ULONG Pid);
+
 /* tmabi_linux_event.c: epoll, timerfd, signalfd, AF_UNIX sockets, futex, getrandom */
 VOID NTAPI TmLinuxEventInitialize(VOID);
 ULONG TmLinuxFilePollEvents(_In_ PTMFS_FILE File);
