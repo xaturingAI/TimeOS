@@ -1,6 +1,94 @@
 # TimeOS Status
 
-## Current status (2026-11-20, latest): the Linux root survives a reboot (persistent store, step 1)
+## Current status (2026-11-20, latest): code audit of the Linux personality and TMFS; what is left for Linux packages
+
+Owner request: look for bugs, unfinished code and TODOs, fix what needs it,
+then report every step left for Linux packages.
+
+Fixed (commits `53e8a071a6c`, `5b17fd3123d`):
+
+- **Kernel crash: wait4 racing a child's exit** read freed memory
+  (`TmLinuxWaitForChild`, seen as a page fault in the suite). Child data is
+  now read under the signal lock; orphan reparenting had the same race.
+- **seccomp was broken and unsafe**, rewritten (`tmabi_linux_seccomp.c`):
+  the arch field read as 0 (every libseccomp filter, as used by `file`,
+  OpenSSH, systemd, Chromium, bubblewrap, killed its process on the next
+  call); a new filter replaced the old one and execve dropped it (a sandbox
+  could lift itself); the user `sock_fprog` was read without a probe (kernel
+  crash on a bad pointer); no ALU/memory instructions; actions mapped wrongly;
+  strict mode allowed `exit_group`. Test `l22_seccomp.c`: 31/31 on Linux 7.3
+  and on TimeOS.
+- **Resource limits**: `setrlimit`/`prlimit64` accepted limits and forgot
+  them; `getrlimit` wrote to user memory outside the exception guard (kernel
+  crash on a bad pointer). Stored, inherited and read back now; not enforced.
+- **Console tty**: unknown ioctls returned success (rule: never fake
+  success), `TCSETS` was ignored, and `TCGETS` had `c_cc` one byte off.
+
+**Verified**: full suite on the image with all these kernel changes: every
+case passed (busybox 158/158 static and dynamic, terminal 22/22, packages
+71/71, survey 150/161, no crash) except `l22`'s execve case, a test problem
+(it re-executed itself through `argv[0]`, which is a cmd path on TimeOS);
+fixed to run `/bin/true` under a kill-on-`exit_group` filter, then `l22`
+31/31 on TimeOS (`tests/linux-abi/quick.sh`).
+
+Found, not changed (needs a decision or a larger task):
+
+- **Dead code**: `TmLinuxVfork`, `TmLinuxClone`, `TmLinuxExecve` (old
+  versions in `tmabi_linux_process.c`, holding the TLS and vfork TODOs; the
+  live ones are in `tmabi_linux_fork.c`/`tmabi_linux_exec.c`), the
+  container and cgroup functions (`TmLinuxCreateContainer`,
+  `TmLinuxCreateCgroup*`, ...; reachable only from each other), the legacy
+  PTY in `tmfs_pty.c` (nothing creates a pair; its ioctl handler writes user
+  memory unprobed, unreachable today) and the old `/proc` in `tmfs_proc.c`.
+  Proposal: delete them (owner approval needed, AGENTS.md section 3).
+- `/dev/ptmx` opens but every read, write and ioctl fails: no pseudo
+  terminals for Linux programs (the terminals from tmterm work).
+- `/proc/<pid>/exe` is missing for a program started from the NT side by an
+  NT path (fine for programs started from the Linux tree).
+- `brk` never grows (valid: libcs fall back to mmap).
+- Mount `ro`, `noexec`, `nodev`, `nosymfollow` are accepted and logged, not
+  enforced; tmpfs `size=` is not enforced.
+- System calls still `-ENOSYS` (229 of about 360 handled): SysV IPC
+  (`shmget`/`shmat`/`shmctl`/`shmdt`, `sem*`, `msg*`), `mknod`/`mknodat`,
+  `syslog`, `capget`/`capset`, `mlock` family, `ptrace`, `sethostname`/
+  `setdomainname`, `settimeofday`/`clock_settime`/`adjtimex`,
+  `sendmmsg`/`recvmmsg`, `pidfd_*`, `execveat`, `openat2`, `mincore`,
+  `readahead`, `sync_file_range`, `io_uring_*`, the new mount API
+  (`fsopen`...), `landlock_*`, `keyctl`, `bpf`, `userfaultfd`,
+  `process_vm_*`, `futex_waitv` and the futex2 calls.
+
+### Every step left for Linux packages (in order)
+
+1. **Small kernel gaps** (each a few days, testable against Linux):
+   `mknod`/FIFOs (`mkfifo`; started), `/proc/sys` (`sysctl`),
+   `/proc/partitions`, `syslog` (`dmesg`), `sethostname`, `capget`/`capset`,
+   `mlock*`, `sendmmsg`/`recvmmsg`, `execveat`, `pidfd_open`/`send_signal`.
+2. **Pseudo terminals** (`/dev/ptmx`, `/dev/pts/N`) on the existing tty code:
+   tmux, screen, ssh, `script`, `expect`, Python's `pty`, terminal emulators.
+3. **SysV shared memory and semaphores**: PostgreSQL, X11 MIT-SHM
+   (Xorg/Xwayland clients), older daemons.
+4. **Users and permissions** (`linux-users.md`, approved; step 1 needs the
+   owner's root reference run): `su`, `sudo`/`doas`, daemons that drop
+   privileges, package scripts that `adduser`, every `EACCES` test.
+5. **Networking step 4**: netlink route (`ip`, `ifconfig`, `hostname -i`),
+   `/proc/net`, interface ioctls, ICMP sockets (`ping`), IPv6, HTTPS mirror
+   test.
+6. **Persistent root step 2**: load file data on first open, so large
+   packages need not fit in memory; ext4/btrfs mounting.
+7. **Enforcement**: resource limits (`RLIMIT_NOFILE`, `RLIMIT_STACK`), mount
+   `ro`/`noexec`/`nodev`, tmpfs `size=`.
+8. **Sandboxing (L8)**: user/PID/mount/network namespaces, cgroups v2,
+   seccomp user notification: bubblewrap, Flatpak, Chromium's sandbox,
+   podman.
+9. **Developer tools**: `ptrace` (strace, gdb), `process_vm_readv`,
+   `perf_event_open` (optional).
+10. **Then graphics (L9/G0-G1)**: netlink uevents and a `/sys` device tree,
+    evdev, a DRM dumb-buffer device on the framebuffer, Mesa llvmpipe,
+    Weston, Xwayland (see the "Distance to Wayland" table below).
+
+Next: item 1, starting with `mknod`/FIFOs.
+
+## Earlier (2026-11-20): the Linux root survives a reboot (persistent store, step 1)
 
 Owner request: work on the gap list, step one first (nothing survived a reboot).
 
