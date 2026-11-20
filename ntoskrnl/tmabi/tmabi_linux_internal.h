@@ -409,6 +409,9 @@ LONG_PTR TmLinuxSysSymlinkat(_In_ PCSTR UserTarget, _In_ LONG NewDfd, _In_ PCSTR
 LONG_PTR TmLinuxSysFchmodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode);
 LONG_PTR TmLinuxSysFchownat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Uid, _In_ ULONG Gid, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysSyncFd(_In_ LONG Fd, _In_ BOOLEAN FileOnly);
+
+LONG_PTR
+TmLinuxSysSync(VOID);
 LONG_PTR TmLinuxSysFadvise(_In_ LONG Fd, _In_ LONG64 Offset, _In_ LONG64 Length, _In_ LONG Advice);
 LONG_PTR TmLinuxSysGetresid(_Out_ PULONG UserReal, _Out_ PULONG UserEffective, _Out_ PULONG UserSaved);
 BOOLEAN TmLinuxOpenFdPath(_In_ PCSTR Path, _In_ ULONG Flags, _Out_ PLONG_PTR Result);

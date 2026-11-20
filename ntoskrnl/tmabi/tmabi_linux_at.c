@@ -18,6 +18,7 @@
 
 #define TM_EPERM        1
 #define TM_ENOENT       2
+#define TM_EIO          5
 #define TM_EBADF        9
 #define TM_ENOMEM       12
 #define TM_EFAULT       14
@@ -579,6 +580,17 @@ TmLinuxSysSyncFd(
     {
         return -TM_EINVAL;
     }
+    /* With a persistent store, write the saved root now (everything, not
+     * only this file: one consistent index); without one there is nothing
+     * to write, as on tmpfs. */
+    return NT_SUCCESS(TmfsStoreFlush()) ? 0 : -TM_EIO;
+}
+
+LONG_PTR
+TmLinuxSysSync(VOID)
+{
+    /* sync(2) cannot fail */
+    TmfsStoreFlush();
     return 0;
 }
 

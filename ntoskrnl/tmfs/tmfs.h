@@ -263,6 +263,20 @@ struct _TMFS_INODE {
     /* Extended attributes (tmfs_xattr.c) */
     PVOID Xattrs;
     ULONG XattrBytes;
+
+    /* Persistent store (tmfs_store.c). StoreBlob: the blob on disk that holds
+     * this regular file's data as of the last save (0: none). StoreDirty: the
+     * data changed since. StoreSkip: the file holds content of the boot image
+     * (TimeOS's own programs and services), which is not saved: it is copied
+     * again at every boot, so it always matches the kernel. */
+    ULONG64 StoreBlob;
+    BOOLEAN StoreDirty;
+    BOOLEAN StoreSkip;
+    /* Used by a save while it walks the tree (under the store lock): the
+     * walk that last met this inode, and its index entry then, so a second
+     * name of the same inode is saved as a hard link. */
+    ULONG StoreWalk;
+    ULONG StoreEntry;
     
     /* For device files */
     TMFS_DEV_TYPE DevType;
@@ -425,6 +439,16 @@ VOID TmfsClosePipeEnd(
 
 /* Filesystem globals */
 extern PTMFS_SUPERBLOCK TmfsGlobalSuperblock;
+
+/* Persistent store of the Linux root (tmfs_store.c, docs/design/linux-persistent-root.md) */
+#define TMFS_STORE_LOADED       0   /* a saved root was loaded */
+#define TMFS_STORE_EMPTY        1   /* a store exists but holds no saved root yet */
+#define TMFS_STORE_NONE         2   /* no store: the root lives in memory only */
+ULONG TmfsStoreLoad(VOID);
+VOID TmfsStoreStart(VOID);
+NTSTATUS TmfsStoreFlush(VOID);
+VOID TmfsStoreShutdown(VOID);
+VOID TmfsStoreMarkBootContent(_In_ PTMFS_DENTRY Dentry);
 
 /* Initialization/Cleanup */
 NTSTATUS TmfsInitialize(VOID);

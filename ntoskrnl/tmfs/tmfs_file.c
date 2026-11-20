@@ -361,6 +361,7 @@ TmfsWriteFile(
         File->Inode->DataSize = (ULONG)File->Offset;
     }
     File->Inode->Mtime = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
+    File->Inode->StoreDirty = TRUE;
     ExReleaseFastMutex(&File->Inode->Lock);
 
     return STATUS_SUCCESS;

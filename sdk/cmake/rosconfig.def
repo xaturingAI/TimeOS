@@ -398,6 +398,19 @@ config ENABLE_TMFS
       It is independent of any ABI personality, so the native layout exists
       even when no Linux compatibility layer is built.
 
+config ENABLE_TM_PERSIST
+    prompt "Keep the Linux root on disk (persistent store)"
+    type bool
+    default y
+    depends ENABLE_TMFS=y
+    help
+      Save the in-memory root (TMFS) to a folder named TimeOS-Linux on a
+      disk partition and load it again at the next boot, so installed
+      packages and changed files survive a reboot. Nothing is written unless
+      that folder exists: creating it on a partition is how the disk is
+      chosen. Saved every 5 seconds when something changed, on sync, syncfs
+      and fsync, and at shutdown. See docs/design/linux-persistent-root.md.
+
 config ENABLE_TM_LINUX_ABI
     prompt "Enable TimeOS Linux ABI personality (experimental)"
     type bool

@@ -2116,7 +2116,7 @@ TmAbiLinuxSyscallDispatchOne(
             break;
 
         case 162:
-            Frame->Rax = 0;
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSync();
             break;
 
         case 221:

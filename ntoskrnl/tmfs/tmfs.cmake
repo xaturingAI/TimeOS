@@ -25,4 +25,5 @@ list(APPEND SOURCE
     tmfs/tmfs_pipe.c
     tmfs/tmfs_xattr.c
     tmfs/tmfs_proc.c
-    tmfs/tmfs_pty.c)
+    tmfs/tmfs_pty.c
+    tmfs/tmfs_store.c)

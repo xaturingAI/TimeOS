@@ -608,8 +608,12 @@ if(ENABLE_TMFS)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pipe.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_xattr.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pty.c
-        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_inode_ops.c)
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_inode_ops.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_store.c)
     add_definitions(-DENABLE_TMFS)
+    if(ENABLE_TM_PERSIST)
+        add_definitions(-DENABLE_TM_PERSIST)
+    endif()
 endif()
 
 if(ENABLE_TM_LINUX_ABI)

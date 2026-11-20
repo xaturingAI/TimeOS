@@ -282,6 +282,7 @@ TmfsTruncateFile(
     File->Inode->Size = (ULONG)NewSize;
     File->Inode->DataSize = (ULONG)NewSize;
     File->Inode->Mtime = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
+    File->Inode->StoreDirty = TRUE;
     ExReleaseFastMutex(&File->Inode->Lock);
 
     return STATUS_SUCCESS;

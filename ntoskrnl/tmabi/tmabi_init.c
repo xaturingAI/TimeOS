@@ -157,6 +157,10 @@ TmInitSeedServiceDirectory(VOID)
             }
             TmfsCloseFile(File);
         }
+        if (NT_SUCCESS(Status))
+        {
+            TmfsStoreMarkBootContent(FileDentry);
+        }
         TmfsDereferenceDentry(FileDentry);
 
         if (!NT_SUCCESS(Status))
@@ -258,6 +262,11 @@ TmInitCopyProgram(
                 Status = STATUS_DISK_FULL;
             }
             TmfsCloseFile(File);
+        }
+        if (NT_SUCCESS(Status))
+        {
+            /* Part of the boot image: copied again at every boot, not saved */
+            TmfsStoreMarkBootContent(Dentry);
         }
         TmfsDereferenceDentry(Dentry);
     }
@@ -834,6 +843,7 @@ NTAPI
 TmInitStartServiceManager(VOID)
 {
     NTSTATUS Status;
+    ULONG StoreState;
 
     TmInitPrepareState();
 
@@ -843,6 +853,13 @@ TmInitStartServiceManager(VOID)
         DPRINT1("TMINIT: service directory not ready (0x%lx), Dinit not started\n", Status);
         return;
     }
+
+    /* A root saved on disk (docs/design/linux-persistent-root.md) comes
+     * first. The programs below are TimeOS's own, copied at every boot so
+     * they match this kernel (they are not saved). The LinuxBase packages
+     * are unpacked only when no saved root exists: once one does, it holds
+     * them, and a package the user removed stays removed. */
+    StoreState = TmfsStoreLoad();
 
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\sbin", L"/usr/sbin");
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\bin", L"/usr/bin");
@@ -855,9 +872,14 @@ TmInitStartServiceManager(VOID)
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\rootlib", L"/lib");
 #endif
 #ifdef ENABLE_TM_LINUXBASE_ARCHIVES
-    TmInitUnpackArchives(TM_INIT_STAGE_NT_PATH L"\\packages");
+    if (StoreState != TMFS_STORE_LOADED)
+    {
+        TmInitUnpackArchives(TM_INIT_STAGE_NT_PATH L"\\packages");
+    }
 #endif
+    (VOID)StoreState;
     TmLinuxInetSeedEtc();
+    TmfsStoreStart();
 
 #if defined(TM_INIT_MODE_COMPANION) || defined(TM_INIT_MODE_DINIT)
     Status = TmInitStartDinit();

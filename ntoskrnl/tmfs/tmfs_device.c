@@ -422,6 +422,21 @@ TmfsDispatchDeviceControl(
     return Status;
 }
 
+/* System shutdown: save the Linux root a last time (tmfs_store.c). */
+static NTSTATUS NTAPI
+TmfsDispatchShutdown(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    TmfsStoreShutdown();
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI
 TmfsDriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
@@ -437,6 +452,7 @@ TmfsDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CREATE] = TmfsDispatchCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = TmfsDispatchCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = TmfsDispatchDeviceControl;
+    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = TmfsDispatchShutdown;
 
     RtlInitUnicodeString(&DeviceName, TMFS_DEVICE_PATH);
 
@@ -454,6 +470,13 @@ TmfsDriverEntry(
     }
 
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    /* Called before the file systems shut down, so the store can still write */
+    Status = IoRegisterShutdownNotification(DeviceObject);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("TMFS: no shutdown notification (0x%lx); the root is saved only by sync\n", Status);
+    }
 
     RtlInitUnicodeString(&SymbolicLink, TMFS_DEVICE_SYMLINK);
 

@@ -269,6 +269,10 @@ option(ENABLE_ABI_PERSONALITY
 option(ENABLE_TMFS
        "Build TMFS, the TimeOS in-memory filesystem and native Layout E namespace." ON)
 
+cmake_dependent_option(ENABLE_TM_PERSIST
+                       "Keep the TMFS/Linux root on disk: saved to a TimeOS-Linux folder on a partition, loaded at boot." ON
+                       "ENABLE_TMFS" OFF)
+
 option(ENABLE_TM_LINUX_ABI
        "Build the TimeOS Linux ABI personality (ELF loader and Linux system calls)." OFF)
 

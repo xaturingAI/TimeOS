@@ -1,6 +1,54 @@
 # TimeOS Status
 
-## Current status (2026-11-20, latest): listener bug fixed, system /proc files, bash as the login shell; gap review
+## Current status (2026-11-20, latest): the Linux root survives a reboot (persistent store, step 1)
+
+Owner request: work on the gap list, step one first (nothing survived a reboot).
+
+Done (`docs/design/linux-persistent-root.md`):
+
+- **Persistent store** (`ntoskrnl/tmfs/tmfs_store.c`, config option
+  `ENABLE_TM_PERSIST`, default on): if a partition has a top-level folder
+  `TimeOS-Linux`, the in-memory Linux root is saved there and loaded at the
+  next boot. Without the folder nothing is written to any disk. One index
+  (two checksummed slots written in turn) plus one data file per regular
+  file, written copy-on-write, so a crash during a save keeps the previous
+  root. Saved every 5 s when something changed, on `sync`/`syncfs`/`fsync`/
+  `fdatasync` (fsync returns `-EIO` if the save fails), and at NT shutdown
+  (`IRP_MJ_SHUTDOWN` on the TMFS control device).
+- Boot order: the saved root loads first; TimeOS's own programs and Dinit
+  services are copied from the image every boot and are not saved (they must
+  match the kernel); LinuxBase packages are unpacked only when no saved root
+  exists. Not saved: `/proc /sys /dev /run /tmp /Devices /System`, generated
+  files, device nodes, xattrs.
+- Disk probe: FAT32 on IDE mounts and is writable; ext4 (Ext2Fsd) on IDE and
+  btrfs (WinBtrfs) on AHCI did not mount (no drive letter). Not investigated.
+
+**Verified** (QEMU): `tests/persist/run.sh` boots three times with the same
+FAT32 disk: **RESULT: PASS** (17, 26 and 21 checks): file data across copy
+chunks, nested directories and modes, symlink, hard link, chown, utimensat,
+`/etc/passwd` edit, file saved only by the 5 s writer, `/tmp` not kept; then
+unlink, rewrite with fsync and rename survive the next reboot; every boot
+saves at shutdown; afterwards every data file on disk is named by the newest
+index and none is extra. With `--alpine DIR`: Alpine unpacked to `/alpine`
+and `apk add` in boot 1; after two reboots Alpine's `apk` still lists the
+package (17 packages) and Alpine's shell runs in a chroot: **PASS**.
+Full suite (`tests/linux-abi/run.sh`) on this image: every case passed until
+the command survey, then a **kernel page fault in `TmLinuxWaitForChild`**: a
+reap racing the child's own exit read the child's freed Linux data. An old
+race, not from the store (fixed in the next commit; the suite then passes).
+
+Bug found on the way: the SDK's `MINLONG` is `0x80000000` (unsigned), so a
+range check against it clamped every time; explicit 64-bit bounds now.
+
+Limits: the whole root is still loaded into non-paged memory at boot (step 2
+of the design: load data on first open); only FAT32 is known to work as the
+store's disk; deletions of files the kernel makes at boot (`/etc/os-release`)
+do not persist; a newer image does not update saved LinuxBase packages.
+
+Next: commit; then item 3 of the gap list, starting with `mknod`/FIFOs, then
+`/proc/sys`. Users step 1 still needs the owner's root reference run.
+
+## Earlier (2026-11-20): listener bug fixed, system /proc files, bash as the login shell; gap review
 
 Done:
 
