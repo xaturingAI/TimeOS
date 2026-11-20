@@ -777,11 +777,21 @@ TmLinuxNoteProcessExit(
         {
             PTM_LINUX_CHILD_RECORD Record =
                 CONTAINING_RECORD(RemoveHeadList(&Orphans), TM_LINUX_CHILD_RECORD, Entry);
-            PTM_LINUX_PROCESS_DATA ChildData = Record->Child->AbiProcessData;
+            PTM_LINUX_PROCESS_DATA ChildData;
+            LONG DeathSignal = 0;
 
-            if (!Record->Exited && ChildData != NULL && ChildData->ParentDeathSignal != 0)
+            /* The child may be ending: its data is freed once its pointer is
+             * cleared under the signal lock, so read it under that lock */
+            TmLinuxSignalLockProcessData();
+            ChildData = Record->Child->AbiProcessData;
+            if (!Record->Exited && ChildData != NULL)
             {
-                TmLinuxSendSignalInfo(Record->Child, NULL, (ULONG)ChildData->ParentDeathSignal, NULL);
+                DeathSignal = ChildData->ParentDeathSignal;
+            }
+            TmLinuxSignalUnlockProcessData();
+            if (DeathSignal != 0)
+            {
+                TmLinuxSendSignalInfo(Record->Child, NULL, (ULONG)DeathSignal, NULL);
             }
             if (Reaper == NULL)
             {
@@ -790,10 +800,13 @@ TmLinuxNoteProcessExit(
                 continue;
             }
             Record->Parent = Reaper;
+            TmLinuxSignalLockProcessData();
+            ChildData = Record->Child->AbiProcessData;
             if (ChildData != NULL)
             {
                 ChildData->ParentProcessId = Reaper->UniqueProcessId;
             }
+            TmLinuxSignalUnlockProcessData();
             ExAcquireFastMutex(&TmLinuxChildLock);
             InsertTailList(&TmLinuxChildren, &Record->Entry);
             ExReleaseFastMutex(&TmLinuxChildLock);
@@ -967,9 +980,15 @@ TmLinuxWaitForChild(
             {
                 TM_LINUX_USAGE ChildUsage;
                 PTM_LINUX_PROCESS_DATA ParentData = Process->AbiProcessData;
-                PTM_LINUX_PROCESS_DATA ChildData = Found->Child->AbiProcessData;
+                PTM_LINUX_PROCESS_DATA ChildData;
 
                 TmLinuxProcessUsage(Found->Child, &ChildUsage);
+                /* The child's own exit path frees its data after clearing the
+                 * pointer under the signal lock: read it under that lock (it
+                 * was read without, and a reap racing the child's exit read
+                 * freed memory: kernel page fault in the suite) */
+                TmLinuxSignalLockProcessData();
+                ChildData = Found->Child->AbiProcessData;
                 if (ChildData != NULL)
                 {
                     ChildUsage.UserTime += ChildData->ChildUserTime;
@@ -977,6 +996,7 @@ TmLinuxWaitForChild(
                     ChildUsage.MinorFaults += ChildData->ChildMinorFaults;
                     ChildUsage.MaxRssKb = max(ChildUsage.MaxRssKb, ChildData->ChildMaxRssKb);
                 }
+                TmLinuxSignalUnlockProcessData();
                 if (ParentData != NULL)
                 {
                     ParentData->ChildUserTime += ChildUsage.UserTime;
