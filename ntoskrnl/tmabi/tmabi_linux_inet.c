@@ -1079,12 +1079,23 @@ TmInetBindAddress(
     PAFD_BIND_DATA Bind = (PAFD_BIND_DATA)Buffer;
     UCHAR Out[64];
     ULONG Size;
+    ULONG_PTR AddressHandle = 0;
     NTSTATUS Status;
 
     Size = TmInetToTransport(Socket->Family, Address, (PUCHAR)&Bind->Address);
     Bind->ShareType = Socket->ReuseAddr ? AFD_SHARE_REUSE : AFD_SHARE_UNIQUE;
     Status = TmInetIoctl(Socket, IOCTL_AFD_BIND, Bind, FIELD_OFFSET(AFD_BIND_DATA, Address) + Size,
-                         Out, sizeof(Out), NULL);
+                         Out, sizeof(Out), &AddressHandle);
+    /* AFD opens a handle to the TDI address object in the calling process's
+     * handle table and returns it in the IOSB (MSAFD keeps it and closes it
+     * in closesocket). We never use it; left open, it keeps the address
+     * object, its port and any TCP listener alive until the process exits.
+     * The bind runs in the caller's own system call, so the handle is in
+     * this process's table. */
+    if (NT_SUCCESS(Status) && AddressHandle != 0)
+    {
+        ZwClose((HANDLE)AddressHandle);
+    }
     if (!NT_SUCCESS(Status))
     {
         return TmInetErrno(Status);
