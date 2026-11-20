@@ -533,7 +533,7 @@ TmfsCreateLinuxRuntimeDirectories(
                 if (NT_SUCCESS(Status))
                 {
                     const char PasswdContent[] = 
-                        "root:x:0:0:root:/root:/bin/sh\n"
+                        "root:x:0:0:root:/root:/bin/bash\n"
                         "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n";
                     ULONG Written;
                     TmfsWriteFile(PasswdFile, (PVOID)PasswdContent, 

@@ -16,7 +16,10 @@
  * with console calls.
  *
  * Usage:
- *   tmterm                      a shell: busybox from the image, "sh"
+ *   tmterm                      your login shell: the shell field of your
+ *                               /etc/passwd entry (as on Linux: change it
+ *                               there, or with chsh, to use bash, zsh, fish,
+ *                               ...); /bin/sh if that file is not executable
  *   tmterm PROGRAM [ARGS...]    PROGRAM is an NT path to a Linux ELF program
  *   tmterm --script FILE [PROGRAM [ARGS...]]
  *       No console: the lines of FILE are typed into the terminal and what
@@ -656,8 +659,11 @@ int wmain(int argc, WCHAR **argv)
     }
     else
     {
-        /* busybox from the image starts the shell that the busybox-install
-         * service put in the Linux root */
+        /* busybox from the image looks up the caller's login shell in
+         * /etc/passwd (field 7) and replaces itself with it, as login(1)
+         * would; /bin/sh (the busybox-install service puts it in the Linux
+         * root) if that shell is missing. No double quotes in the script:
+         * it travels inside one quoted argument. */
         if (GetWindowsDirectoryW(DefaultProgram, MAX_PATH - 40) == 0)
         {
             return 2;
@@ -670,7 +676,9 @@ int wmain(int argc, WCHAR **argv)
             return 2;
         }
         _snwprintf(CommandLine, sizeof(CommandLine) / sizeof(WCHAR) - 1,
-                   L"\"%s\" sh -c \"exec /bin/sh\"", DefaultProgram);
+                   L"\"%s\" sh -c \"s=$(/bin/busybox awk -F: -v u=$(/bin/busybox id -u) "
+                   L"'$3==u{print $7;exit}' /etc/passwd); test -x ${s:-/nonexistent} || s=/bin/sh; "
+                   L"exec $s\"", DefaultProgram);
     }
 
     Device = CreateFileW(TMFS_DEVICE_USER_PATH, GENERIC_READ | GENERIC_WRITE,

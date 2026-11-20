@@ -144,7 +144,9 @@ rem Interactive shell on a kernel terminal: tmterm types term_script.txt
 rem into busybox sh and logs what the terminal shows ("TMTERM| ...").
 if not exist %SystemRoot%\TimeOS\linux\rootbin\busybox goto tmfiles
 "%DBG%" TMTEST_CASE term
-%SystemRoot%\system32\tmterm.exe --script %D%\term_script.txt
+rem busybox sh is named explicitly: with no program tmterm starts the login
+rem shell from /etc/passwd (bash), and the reference (term_host.py) is sh.
+%SystemRoot%\system32\tmterm.exe --script %D%\term_script.txt %SystemRoot%\TimeOS\linux\rootbin\busybox sh -c "exec /bin/sh"
 "%DBG%" TMTEST_RC term %ERRORLEVEL%
 
 :tmfiles
