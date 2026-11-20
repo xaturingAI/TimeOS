@@ -1,6 +1,95 @@
 # TimeOS Status
 
-## Current status (2026-11-19, latest): Linux networking (UDP, DNS, TCP); apk installs over HTTP
+## Current status (2026-11-20, latest): listener bug fixed, system /proc files, bash as the login shell; gap review
+
+Done:
+
+- **TCP listener bug fixed** (`tmabi_linux_inet.c`): AFD's bind returns a
+  second handle to the TDI address object in the caller's handle table
+  (MSAFD closes it in `closesocket`); the personality never closed it, so the
+  address object, its port and the listener lived until the process exited.
+  Closed right after the bind now. Windows programs were not affected (the
+  earlier guess that the NT TCP driver was at fault was wrong). `l20tcp`
+  63/63 on e1000e and virtio-net.
+- **System-wide /proc files** (`tmabi_linux_procsys.c`, test `l21_procsys.c`
+  51/51, same binary on Linux 7.3): `/proc/meminfo`, `cpuinfo`, `stat`,
+  `uptime`, `loadavg`, `filesystems`, `/sys/devices/system/cpu`. Values
+  without a source are 0 and listed in `docs/LINUX_COMPAT.md`. `top` works now.
+- **Login shell** (owner request): `tmterm` with no program starts the shell
+  in the caller's `/etc/passwd` entry, as login does on Linux (`/bin/sh` if
+  that file is missing); root's shell is now `/bin/bash` (bash 5.3 from the
+  image). To use zsh or fish once they are packaged: change field 7 (or
+  `chsh`). The terminal test names busybox `sh` explicitly, so its reference
+  is unchanged. Checked by booting: the terminal opens `bash-5.3#`.
+
+**Verified** (QEMU, whole suite `tests/linux-abi/run.sh`): **RESULT: PASS**,
+l0-l18 and l21 pass, busybox 158/158 static and dynamic, terminal 22/22,
+package test 71/71, command survey **150/161** (was 149). `tests/net/inet_run.sh`
+passes on both network cards.
+
+### What still stops Linux packages (by effect)
+
+1. **Nothing survives a reboot**: the Linux root is in memory. Every `apk add`
+   is lost. Needs a writable store on disk (Layout E, `filesystem-layout.md`
+   section 12) or at least a persistent overlay. Biggest gap for real use.
+2. **Users and permissions** (`linux-users.md`, approved): every process is
+   uid 0 and no permission is checked. Blocks `su`, daemons that drop
+   privileges (`dbus-daemon`, `sshd`, `seatd`), package scripts that create
+   users, and every test suite that expects `EACCES`. Step 1's reference must
+   run as real root on Linux (a throw-away VM or `sudo`): **needs the owner**.
+3. **Kernel interfaces**: no netlink (`ip`, udev, NetworkManager, every
+   Wayland compositor's device handling), no `mknod`/FIFOs (`mkfifo`), no
+   `syslog` (`dmesg`), no `/proc/sys` (`sysctl`), no `/proc/partitions`,
+   `/proc/net`, interface `ioctl`s, raw/ICMP sockets (`ping`), IPv6 untested,
+   no user/PID/network namespaces, cgroups or seccomp (bubblewrap, Flatpak,
+   containers).
+4. **No HTTPS mirror test yet** (`apk` from the real Alpine mirror over TLS).
+
+### Distance to Wayland, Xwayland and a desktop (roadmap stage C)
+
+Already there that a desktop needs: AF_UNIX sockets with `SCM_RIGHTS` and
+credentials, `memfd` with seals, `epoll`, `eventfd`, `timerfd`, `signalfd`,
+futex, threads, dynamic glibc and musl, `mmap` of shared memory, a pty.
+
+Still missing before the first pixel from a Linux program (graphics G1):
+
+| Piece | State | Why it is needed |
+|---|---|---|
+| Persistent root | missing | Mesa, Weston and their libraries are hundreds of MB of packages |
+| Users, `/run/user/<uid>`, `XDG_RUNTIME_DIR` | missing | Wayland sockets live there; seatd and logind check uids |
+| netlink (route, uevent) | missing | udev/libudev, libinput hotplug |
+| `/sys` device tree (`/sys/class/drm`, `/sys/class/input`, uevent files) | missing (only `/sys/devices/system/cpu`) | libudev, libdrm and libinput find devices through it |
+| `evdev` (`/dev/input/event*`) from the NT input stack | missing | keyboard and mouse for libinput |
+| `/dev/dri/card0` + `renderD128`: DRM core ioctls, KMS (dumb buffers, modeset, page flip), dma-buf, sync_file | missing | the display itself; Weston's DRM backend, Mesa |
+| virtio-gpu driver behind that DRM interface | missing (Mesa's `src/virtio` is user space only) | G1 target in QEMU |
+| seat broker (seatd-style) | missing | compositor gets DRM and input fds without root |
+| Mesa llvmpipe, Weston, Xwayland packages | not packaged | test programs: `modetest`, `kmscube`, `weston-simple-shm` |
+
+Shortest way to a first picture, without a kernel GPU driver: a **DRM
+"simpledrm"-style device over the firmware framebuffer** (G0): dumb buffers
+and one fixed mode are a small subset of DRM, enough for Weston's DRM backend
+with the pixman renderer and llvmpipe clients. That still needs items 1-6 of
+the table except virtio-gpu. A Wayland desktop with GPU acceleration (G2/G3,
+LinuxKPI and real drivers) is far beyond that and needs the owner's GPL
+driver decision first (AGENTS.md section 10).
+
+Rough order: persistent root -> users step 1-2 -> netlink + `/sys` device
+tree -> evdev -> DRM dumb-buffer device on the framebuffer -> package Mesa
+(llvmpipe) and Weston -> `weston-simple-shm` -> Xwayland -> virtio-gpu.
+Each step needs its design doc approved first (DRM and evdev especially).
+
+Also noted: `uname` reports `6.1.0-timeos`, while the proposed pinned version
+is 6.12 LTS (not yet confirmed by the owner) and the tests compare with Linux
+7.3. Owner decision needed.
+
+Next: owner to run the users step 1 reference as real root (or allow a
+throw-away VM); meanwhile the persistent Linux root design, or `mknod`/FIFOs
+and `/proc/sys` (small, testable).
+
+Committed on `phase-4-sockets-missing-calls` (not pushed): AFD fix, AF_INET
+sockets, listener fix, /proc files; the shell change after its suite run.
+
+## Earlier (2026-11-19): Linux networking (UDP, DNS, TCP); apk installs over HTTP
 
 Owner decisions today: work on networking steps 1 and 2 first; **approved
 `docs/design/linux-users.md`** (with its proposed answers), to start next.
