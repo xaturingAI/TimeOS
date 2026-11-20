@@ -43,6 +43,8 @@ typedef enum _TMFS_DEV_TYPE {
     TMFS_DEV_DYNLINK = 7
 } TMFS_DEV_TYPE;
 
+#define TMFS_DEV_GENERATED  0x80
+
 /* PTY (Pseudo-Terminal) structures */
 
 /* Termios structure - POSIX terminal I/O */

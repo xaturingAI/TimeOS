@@ -45,7 +45,16 @@ TmfsOpenFile(
     if (Dentry->Inode->FileType == TMFS_FILE_REGULAR && Dentry->Inode->DevType != 0 &&
         TmfsOpenRefreshHook != NULL)
     {
-        TmfsOpenRefreshHook(Dentry);
+        if ((Dentry->Inode->DevType & TMFS_DEV_GENERATED) && (Flags & 3) != 0)
+        {
+            ExAcquireFastMutex(&Dentry->Inode->Lock);
+            Dentry->Inode->DevType = 0;
+            ExReleaseFastMutex(&Dentry->Inode->Lock);
+        }
+        else
+        {
+            TmfsOpenRefreshHook(Dentry);
+        }
     }
 
     /* Allocate file structure */

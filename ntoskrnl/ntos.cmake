@@ -619,6 +619,7 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_fs.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_event.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_socket.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_inet.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_misc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_mount.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_fork.c

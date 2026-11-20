@@ -9,6 +9,15 @@ with both cards the NT side gets a DHCP lease from QEMU (10.0.2.15, gateway
 10.0.2.2, DNS 10.0.2.3) and `ping` reaches the gateway and loopback. e1000e
 (Intel 82574L) stands for real hardware, virtio-net for VMs.
 
+**Steps 1 and 2 done 2026-11-19** (`tests/net/inet_run.sh`, e1000e and
+virtio-net): UDP (`l19_inet.c` 35/35) and DNS through a generated
+`/etc/resolv.conf`; TCP client and server (`l20_tcp.c` 62/63, the failure is
+a listener whose port stays open after close, in the NT TCP driver); busybox
+`wget`; Alpine `apk update`/`add`/`del` from an HTTP repository on the host.
+Most of step 3 (TCP server) came with it. Next: the listener-close bug, then
+step 4 (IPv6 tests, `/proc/net`, interface `ioctl`s), then step 5 (HTTPS
+mirror).
+
 **Real hardware** (checked 2026-11-15): Linux networking sits on AFD, so any
 card with an NT driver works for Linux programs. Driver coverage is the gap:
 `e1000e` covers Intel chips up to the 82574/82579 and one I219; there is no
@@ -75,6 +84,51 @@ AFD gives Winsock semantics; the personality translates:
   layout except the family number for IPv6: Linux 10, Windows 23).
 - `SIGPIPE`, `MSG_NOSIGNAL`, `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL` as for
   AF_UNIX today.
+
+### 3.2a How it was built (steps 1 and 2, 2026-11-19)
+
+Decisions made while implementing `ntoskrnl/tmabi/tmabi_linux_inet.c`:
+
+- **Requests are IRPs owned by the socket, not by a thread.** The first
+  version called `ZwDeviceIoControlFile` on a synchronous handle. That cannot
+  express a non-blocking `connect` (AFD's connect always pends), a `connect`
+  a signal can interrupt, or a `shutdown`/`close` that finishes in the
+  background, and NT cancels a thread's I/O when the thread exits (a program
+  that writes, closes and exits would lose its data). Every AFD request is now
+  built with `IoAllocateIrp` (no thread), sent with `IoCallDriver`, and
+  completed through a completion routine that sets an event; short requests
+  wait for it, `connect` and `shutdown(SHUT_WR)` keep it in the socket and
+  look at it later.
+- **AFD fix** (`drivers/network/afd/afd/lock.c`, `LockRequest`): a
+  `METHOD_NEITHER` request was always treated as coming from user mode, so a
+  kernel caller's buffers failed the user-address probe (`STATUS_ACCESS_VIOLATION`
+  for every send and receive). It now uses the IRP's requestor mode. Requests
+  from Winsock programs come from user mode, so their behaviour is unchanged.
+- **Waiting** stays in the personality (signals, `SA_RESTART`, `SO_RCVTIMEO`,
+  `SO_SNDTIMEO`): sends and receives use `AFD_IMMEDIATE`, stream endpoints are
+  set non-blocking in AFD (`AFD_INFO_BLOCKING_MODE`) so `WAIT_FOR_LISTEN`
+  returns at once. A blocking `connect` that a signal interrupts keeps going,
+  and calling `connect` again waits for it (as Linux).
+- **Readiness** comes from `IOCTL_AFD_ENUM_NETWORK_EVENTS` (immediate) instead
+  of `IOCTL_AFD_SELECT` (which arms a timer for every idle socket). The Linux
+  `poll` bits for each TCP state were measured on Linux 7.3 and are computed
+  from the socket's state plus AFD's events (unconnected `POLLOUT|POLLHUP`,
+  refused `POLLERR|POLLHUP|POLLIN|POLLOUT|POLLRDHUP`, peer FIN
+  `POLLIN|POLLRDHUP`, and so on).
+- **Close** of a connected TCP socket starts a graceful disconnect
+  (`AFD_DISCONNECT_SEND`, which first sends what AFD still holds) and frees
+  the socket when it completes, or cancels it after 60 seconds; `close()`
+  itself returns at once, as on Linux.
+- **`/etc/resolv.conf`** is a generated TMFS file (new `TMFS_DEV_GENERATED`
+  bit): rebuilt on every open for reading from `Tcpip\Parameters` (`NameServer`,
+  then each interface's `NameServer` or `DhcpNameServer`, at most three;
+  `SearchList`, `Domain` or `DhcpDomain` for `search`). Opening it for writing
+  turns it into an ordinary file the program owns. `/etc/hosts` is written once
+  at boot (`localhost` lines) if no package provided one.
+- **Not done yet**: `TCP_NODELAY`, `SO_LINGER`, `SO_KEEPALIVE` on TCP (refused
+  with a log line, not faked), `SO_REUSEADDR` has Windows' meaning underneath
+  (it can share a port with a listener that also set it), out-of-band data,
+  IPv6 tests, `/proc/net`, interface `ioctl`s.
 
 ### 3.3 Configuration the Linux side sees
 

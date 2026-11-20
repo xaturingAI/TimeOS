@@ -743,6 +743,10 @@ TmLinuxSysSocket(
     ULONG SocketType;
     LONG_PTR Result;
 
+    if (Family == 2 || Family == 10)
+    {
+        return TmLinuxInetSocket(Family, Type, Protocol);
+    }
     if (Family != TM_AF_UNIX)
     {
         TmUnixLogOnce(1, "socket family", Family);
@@ -785,6 +789,10 @@ TmLinuxSysSocketpair(
     LONG Fds[2];
     LONG_PTR Result;
 
+    if (Family == 2 || Family == 10)
+    {
+        return -TM_EOPNOTSUPP;
+    }
     if (Family != TM_AF_UNIX)
     {
         TmUnixLogOnce(1, "socketpair family", Family);
@@ -946,6 +954,14 @@ TmLinuxSysBind(
     TM_UNIX_ADDRESS Address;
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetBind(Inet, UserAddress, AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1001,6 +1017,14 @@ TmLinuxSysListen(
     PTM_UNIX_SOCKET Socket;
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetListen(Inet, Backlog);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1116,6 +1140,15 @@ TmLinuxSysConnect(
     ULONG64 Deadline;
     LONG_PTR Result;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetConnect(InetFile, Inet, UserAddress, AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1229,6 +1262,15 @@ TmLinuxSysAccept4(
     ULONG64 Deadline;
     LONG_PTR Result;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetAccept(InetFile, Inet, UserAddress, UserAddressLength, Flags);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Listener);
     if (Result != 0)
     {
@@ -1321,6 +1363,14 @@ TmLinuxSysGetsockname(
     TM_UNIX_ADDRESS Address;
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetGetName(Inet, UserAddress, UserAddressLength, Peer);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1363,6 +1413,14 @@ TmLinuxSysShutdown(
     PTM_UNIX_SOCKET Socket;
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetShutdown(Inet, How);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2468,6 +2526,16 @@ TmLinuxSysSendto(
     LONG_PTR Result;
     BOOLEAN HasDestination = FALSE;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetSendTo(InetFile, Inet, UserBuffer, Length, Flags, UserAddress,
+                                     (ULONG)AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2517,6 +2585,16 @@ TmLinuxSysRecvfrom(
     ULONG64 Iov[1][2];
     LONG_PTR Result;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetRecvFrom(InetFile, Inet, UserBuffer, Length, Flags, UserAddress,
+                                       UserAddressLength, NULL);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2613,6 +2691,15 @@ TmLinuxSysSendmsg(
     LONG_PTR Result;
     BOOLEAN HasDestination = FALSE;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetSendmsg(InetFile, Inet, UserMsg, Flags);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2683,6 +2770,15 @@ TmLinuxSysRecvmsg(
     ULONG64 Used;
     LONG_PTR Result, Put;
 
+    {
+        PTMFS_FILE InetFile;
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, &InetFile);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetRecvmsg(InetFile, Inet, UserMsg, Flags);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2796,6 +2892,14 @@ TmLinuxSysGetsockopt(
     ULONG Size = sizeof(IntValue);
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetGetsockopt(Inet, Level, Option, UserValue, UserLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2918,6 +3022,14 @@ TmLinuxSysSetsockopt(
     ULONG64 Timeout = 0;
     LONG_PTR Result;
 
+    {
+        PTM_INET_SOCKET Inet = TmLinuxInetFromFd(Fd, NULL);
+
+        if (Inet != NULL)
+        {
+            return TmLinuxInetSetsockopt(Inet, Level, Option, UserValue, Length);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {

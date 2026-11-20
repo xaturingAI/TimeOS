@@ -175,6 +175,41 @@ package script it does `unshare(0)` (probe), `unshare(CLONE_NEWNS)`,
 namespace, bind mounts and `chroot` of `docs/design/linux-fs-breadth.md`
 section 4 (steps 2 and 5).
 
+## AF_INET sockets, UDP and TCP (2026-11-19, tests `l19_inet.c` 35 checks and `l20_tcp.c` 63 checks; the same binaries on Linux 7.3 are the reference)
+
+Implemented in `ntoskrnl/tmabi/tmabi_linux_inet.c` on the NT network stack
+through AFD (`docs/design/linux-net.md`, section 3.2a for how). Run with
+`tests/net/inet_run.sh` (needs a network card in QEMU, so not part of
+`tests/linux-abi/run.sh`).
+
+| Call / feature | Status | Notes |
+|---|---|---|
+| `socket(AF_INET, SOCK_DGRAM / SOCK_STREAM)` | done | `SOCK_NONBLOCK`, `SOCK_CLOEXEC`; `SOCK_RAW` `-EPERM` (logged) until users and jails; other types `-ESOCKTNOSUPPORT` |
+| `bind`, `getsockname`, `getpeername` | done | autobind on `sendto`, `connect`, `listen` |
+| `connect` (TCP) | done | blocking, non-blocking (`-EINPROGRESS`, `-EALREADY`, `SO_ERROR`), refused `-ECONNREFUSED`, interrupted by signals, `SO_SNDTIMEO` |
+| `listen`, `accept`, `accept4` | done | `SO_ACCEPTCONN`; non-blocking accept |
+| `send*`/`recv*`/`read`/`write`/`readv`/`writev`/`sendmsg`/`recvmsg` | done | `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL`, `MSG_TRUNC` (UDP), `MSG_NOSIGNAL`; `SIGPIPE`; `SO_RCVTIMEO`; control data refused |
+| `shutdown` | done | half-close; `SHUT_WR` sends FIN after queued data |
+| `close` (TCP) | done | graceful in the background (60 s limit), as Linux |
+| `poll`/`epoll`/`select` | done | bits per TCP state measured on Linux |
+| `FIONREAD` | done | |
+| options | partial | `SO_TYPE/DOMAIN/PROTOCOL/ERROR/ACCEPTCONN/REUSEADDR/SNDBUF/RCVBUF/RCVTIMEO/SNDTIMEO`, `IP_TTL` (read), `IPV6_V6ONLY` (read); `TCP_NODELAY`, `TCP_CORK`, `SO_LINGER`, `SO_KEEPALIVE` on TCP, multicast: `-ENOPROTOOPT`, logged (apk asks for `TCP_CORK` and carries on) |
+| `socketpair(AF_INET)` | `-EOPNOTSUPP` | as Linux |
+| AF_INET6 | partial | code paths exist (`\Device\Tcp6`, `Udp6`), not tested |
+| `/etc/resolv.conf`, `/etc/hosts` | done | generated from the NT settings (DHCP DNS); a program that writes the file keeps it |
+| `/proc/net/*`, interface `ioctl`s, netlink | ENOSYS / missing | networking step 4 and L9 |
+
+Known failure: **a TCP port stays in use after its listening socket is
+closed** (`l20` "port is free after closing a listener"; a new `connect` to
+it even succeeds). The personality closes the AFD endpoint; the listener
+survives in the NT TCP driver (`drivers/network/tcpip`), so Windows programs
+are probably affected too. Not fixed yet.
+
+Programs checked: busybox `nslookup`, `wget` (1 MiB, checksum), Alpine
+`apk.static` 3.0.9 `update`/`add` (with a dependency)/`del` from an HTTP
+repository (`tests/net/apk_net.sh`, 12/12, same on Linux), on both e1000e and
+virtio-net.
+
 ## AF_UNIX sockets (2026-11-14, test `l16_unix.c`, 100 checks; the same binary on Linux 7.3 is the reference)
 
 Implemented in `ntoskrnl/tmabi/tmabi_linux_socket.c` (replaces the stream-only

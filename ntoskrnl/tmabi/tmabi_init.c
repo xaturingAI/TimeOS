@@ -31,6 +31,10 @@ typedef struct _TM_INIT_SERVICE_FILE
 
 #include <reactos/tm_dinit_services.h>
 
+VOID
+NTAPI
+TmLinuxInetSeedEtc(VOID);
+
 /* Staging location in the boot image, see boot/tminit/CMakeLists.txt */
 #define TM_INIT_STAGE_NT_PATH       L"\\SystemRoot\\TimeOS\\linux"
 #define TM_INIT_DINIT_NT_PATH       TM_INIT_STAGE_NT_PATH L"\\sbin\\dinit"
@@ -853,6 +857,7 @@ TmInitStartServiceManager(VOID)
 #ifdef ENABLE_TM_LINUXBASE_ARCHIVES
     TmInitUnpackArchives(TM_INIT_STAGE_NT_PATH L"\\packages");
 #endif
+    TmLinuxInetSeedEtc();
 
 #if defined(TM_INIT_MODE_COMPANION) || defined(TM_INIT_MODE_DINIT)
     Status = TmInitStartDinit();

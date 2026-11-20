@@ -1,6 +1,66 @@
 # TimeOS Status
 
-## Current status (2026-11-15, latest): command survey; NT networking works in QEMU
+## Current status (2026-11-19, latest): Linux networking (UDP, DNS, TCP); apk installs over HTTP
+
+Owner decisions today: work on networking steps 1 and 2 first; **approved
+`docs/design/linux-users.md`** (with its proposed answers), to start next.
+
+Done (design `docs/design/linux-net.md`, section 3.2a; compat rows in
+`docs/LINUX_COMPAT.md`, "AF_INET sockets"):
+
+- **UDP and DNS** (step 1): `l19_inet.c` 35/35 (same binary on Linux 7.3).
+  busybox `nslookup` works with and without naming a server.
+- **`/etc/resolv.conf` generated** from the NT network settings (DHCP DNS) on
+  every read (new TMFS bit `TMFS_DEV_GENERATED`); a program that writes the
+  file keeps its own. `/etc/hosts` written at boot if missing.
+- **TCP client and server** (step 2, most of step 3): `l20_tcp.c` 62/63.
+  Blocking and non-blocking connect, refused connections, listen/accept,
+  half-close, EOF, EPIPE/SIGPIPE, 1 MiB transfer, poll/epoll bits measured on
+  Linux. busybox `wget` downloads with a matching checksum.
+- **Alpine `apk` over the network**: `tests/net/apk_net.sh` 12/12 on TimeOS
+  and on Linux: downloads the minirootfs and apk.static over HTTP, `apk
+  update` against Alpine's signed index, `apk add tree jq` (pulls in
+  `oniguruma`), runs both programs in the chroot, `apk del`.
+- **AFD fix** outside the personality (`drivers/network/afd/afd/lock.c`):
+  `METHOD_NEITHER` requests always probed buffers as user memory, so every
+  kernel-mode request failed with an access violation. It now uses the IRP's
+  requestor mode (Winsock programs unchanged: their requests are user mode).
+  **Review this first.**
+- AFD requests are IRPs owned by the socket (not by a thread): non-blocking and
+  interruptible `connect`, and `close`/`shutdown` that finish in the
+  background without losing data when the program exits.
+
+Tests: `tests/net/inet_run.sh [--model e1000e|virtio-net-pci] [--alpine DIR
+--mirror DIR]` (files from `tests/linux-abi/alpine_fetch.sh` and
+`tests/net/alpine_mirror_fetch.sh`; starts an HTTP server on the host).
+
+**Verified** (QEMU): `inet_run.sh` with e1000e and with virtio-net: everything
+passes except the one known failure below. Whole suite
+`tests/linux-abi/run.sh --alpine`: **RESULT: PASS** (busybox 158/158 static and
+dynamic, terminal 22/22, package test 71/71, Alpine 19/19, l0-l18 all pass,
+command survey 149/161, was 146).
+
+Broken / known:
+- **A TCP port stays in use after its listening socket is closed** (a new
+  connect to it even succeeds). The personality closes the AFD endpoint; the
+  listener lives on in the NT TCP driver (`drivers/network/tcpip`). Windows
+  programs are probably affected as well. Not fixed.
+- `TCP_NODELAY`, `TCP_CORK`, `SO_LINGER`, `SO_KEEPALIVE` on TCP are refused
+  (logged), not faked. IPv6 not tested. No `/proc/net`, no interface
+  `ioctl`s (`ip`, `ifconfig` still fail).
+- Everything installed is still lost at reboot (the Linux root is in memory).
+- `l9sys`'s rseq preemption check failed once more while the host was busy
+  (passed in the two later runs); the run that timed out at ~12 minutes was
+  the default 900 s limit, the suite needs about 25 minutes with `--alpine`
+  (use `--timeout 2400`).
+
+Next: the listener-close bug in the TCP driver; then `linux-users.md` step 1
+(credentials and the id calls); networking step 4 (IPv6, `/proc/net`,
+interface ioctls) and step 5 (HTTPS mirror).
+
+Nothing is committed.
+
+## Earlier (2026-11-15): command survey; NT networking works in QEMU
 
 **Command survey** (`tests/linux-abi/cmd_probe.sh`, run by `probe_run.c`; run.sh
 reports it, it never fails the run; `tests/linux-abi/quick.sh` runs a few cases

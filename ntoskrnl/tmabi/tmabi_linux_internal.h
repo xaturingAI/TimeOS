@@ -496,6 +496,42 @@ NTSTATUS TmLinuxLookupAtEx(_In_ LONG Dfd, _In_ PCSTR Path, _In_ ULONG Flags, _Ou
                            _Out_opt_ PTMFS_MOUNT_CONTEXT Context);
 LONG_PTR TmLinuxSysPivotRoot(_In_ PCSTR UserNewRoot, _In_ PCSTR UserPutOld);
 
+/* tmabi_linux_inet.c: AF_INET/AF_INET6 through AFD */
+#define TM_SPECIAL_INET     8
+typedef struct _TM_INET_SOCKET *PTM_INET_SOCKET;
+LONG_PTR TmLinuxInetSocket(_In_ LONG Family, _In_ ULONG Type, _In_ LONG Protocol);
+PTM_INET_SOCKET TmLinuxInetFromFd(_In_ LONG Fd, _Out_opt_ PTMFS_FILE *OutFile);
+VOID TmLinuxInetFileClosed(_In_ PVOID Context);
+LONG_PTR TmLinuxInetBind(_In_ PTM_INET_SOCKET Socket, _In_ PVOID UserAddress, _In_ ULONG Length);
+LONG_PTR TmLinuxInetConnect(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _In_ PVOID UserAddress,
+                            _In_ ULONG Length);
+LONG_PTR TmLinuxInetListen(_In_ PTM_INET_SOCKET Socket, _In_ LONG Backlog);
+LONG_PTR TmLinuxInetAccept(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _In_opt_ PVOID UserAddress,
+                           _In_opt_ PVOID UserLength, _In_ ULONG Flags);
+LONG_PTR TmLinuxInetGetName(_In_ PTM_INET_SOCKET Socket, _In_ PVOID UserAddress, _In_ PVOID UserLength,
+                            _In_ BOOLEAN Peer);
+LONG_PTR TmLinuxInetSendTo(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _In_ PVOID UserBuffer,
+                           _In_ SIZE_T Length, _In_ ULONG Flags, _In_opt_ PVOID UserAddress,
+                           _In_ ULONG AddressLength);
+LONG_PTR TmLinuxInetRecvFrom(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _Out_ PVOID UserBuffer,
+                             _In_ SIZE_T Length, _In_ ULONG Flags, _Out_opt_ PVOID UserAddress,
+                             _Inout_opt_ PVOID UserAddressLength, _Out_opt_ PULONG MsgFlags);
+LONG_PTR TmLinuxInetReadWrite(_In_ PTMFS_FILE File, _In_ PVOID UserBuffer, _In_ SIZE_T Length,
+                              _In_ BOOLEAN IsWrite);
+LONG_PTR TmLinuxInetReadvWritev(_In_ PTMFS_FILE File, _In_ PVOID UserIov, _In_ ULONG Count, _In_ BOOLEAN IsWrite);
+LONG_PTR TmLinuxInetSendmsg(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _In_ PVOID UserMsg, _In_ ULONG Flags);
+LONG_PTR TmLinuxInetRecvmsg(_In_ PTMFS_FILE File, _In_ PTM_INET_SOCKET Socket, _Inout_ PVOID UserMsg,
+                            _In_ ULONG Flags);
+LONG_PTR TmLinuxInetShutdown(_In_ PTM_INET_SOCKET Socket, _In_ LONG How);
+ULONG TmLinuxInetPollEvents(_In_ PTMFS_FILE File);
+LONG_PTR TmLinuxInetIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID UserArgument);
+LONG_PTR TmLinuxInetGetsockopt(_In_ PTM_INET_SOCKET Socket, _In_ LONG Level, _In_ LONG Option,
+                               _Out_ PVOID UserValue, _Inout_ PLONG UserLength);
+LONG_PTR TmLinuxInetSetsockopt(_In_ PTM_INET_SOCKET Socket, _In_ LONG Level, _In_ LONG Option,
+                               _In_opt_ PVOID UserValue, _In_ LONG Length);
+VOID TmLinuxInetRefreshEtc(_In_ PTMFS_DENTRY Dentry);
+VOID NTAPI TmLinuxInetSeedEtc(VOID);
+
 /* tmabi_linux_socket.c: AF_UNIX sockets */
 #define TM_SPECIAL_UNIX     4
 VOID TmLinuxSocketInitialize(VOID);

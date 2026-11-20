@@ -1607,6 +1607,11 @@ TmAbiLinuxSyscallDispatchOne(
                 Frame->Rax = (ULONG_PTR)TmLinuxUnixIoctl(file, request, argp);
                 break;
             }
+            if (file != NULL && file->SpecialType == TM_SPECIAL_INET)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxInetIoctl(file, request, argp);
+                break;
+            }
             if (file != NULL && file->SpecialType == TM_SPECIAL_INOTIFY)
             {
                 if (request == 0x541B)  /* FIONREAD */

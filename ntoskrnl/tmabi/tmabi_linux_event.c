@@ -1092,6 +1092,9 @@ TmLinuxFilePollEvents(
         case TM_SPECIAL_UNIX:
             return TmLinuxUnixPollEvents(File);
 
+        case TM_SPECIAL_INET:
+            return TmLinuxInetPollEvents(File);
+
         case TM_SPECIAL_EVENTFD:
             ExAcquireFastMutex(&TmLinuxEventLock);
             if (((PTM_EVENTFD)File->SpecialContext)->Count != 0)
@@ -1133,6 +1136,8 @@ TmLinuxSpecialRead(
             return TmLinuxSignalfdRead(File, UserBuffer, Length);
         case TM_SPECIAL_UNIX:
             return TmLinuxUnixReadWrite(File, UserBuffer, Length, FALSE);
+        case TM_SPECIAL_INET:
+            return TmLinuxInetReadWrite(File, UserBuffer, Length, FALSE);
         case TM_SPECIAL_EVENTFD:
             return TmLinuxEventfdTransfer(File, UserBuffer, Length, FALSE);
         case TM_SPECIAL_TTY:
@@ -1158,6 +1163,10 @@ TmLinuxSpecialWrite(
     if (File->SpecialType == TM_SPECIAL_EVENTFD)
     {
         return TmLinuxEventfdTransfer(File, UserBuffer, Length, TRUE);
+    }
+    if (File->SpecialType == TM_SPECIAL_INET)
+    {
+        return TmLinuxInetReadWrite(File, UserBuffer, Length, TRUE);
     }
     if (File->SpecialType == TM_SPECIAL_TTY)
     {
@@ -1198,6 +1207,10 @@ TmLinuxSpecialClose(
 
         case TM_SPECIAL_UNIX:
             TmLinuxUnixFileClosed(Context);
+            break;
+
+        case TM_SPECIAL_INET:
+            TmLinuxInetFileClosed(Context);
             break;
 
         case TM_SPECIAL_TTY:

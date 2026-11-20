@@ -339,6 +339,11 @@ TmLinuxProcRefresh(
     CHAR Text[TM_PROC_TEXT_MAX];
     ULONG Pid = 0, Tid = 0, Length;
 
+    if (Inode != NULL && (Inode->DevType & TMFS_DEV_GENERATED))
+    {
+        TmLinuxInetRefreshEtc(Dentry);
+        return;
+    }
     if (Inode != NULL && Inode->DevType == TM_PROC_FILE_MAPS)
     {
         TmLinuxProcRefreshMaps(Dentry);

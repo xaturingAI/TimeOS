@@ -1,8 +1,11 @@
 # Design: users, groups and permissions for Linux programs (roadmap step 6)
 
-Status: **proposal for the owner** (AGENTS.md section 7: security model;
-section 5: no big implementation before approval). Nothing here is
-implemented yet.
+Status: **approved by the owner 2026-11-19**, as proposed, including the
+proposed answers to the questions in section 5 (set-user-ID files have no
+effect, with doas front ends; `S-1-22-1-<uid>` / `S-1-22-2-<gid>` SIDs; uid
+kept in the user's settings, 1000 and up; the order in section 4). Nothing
+here is implemented yet. Work starts after networking steps 1 and 2
+(`linux-net.md`).
 
 ## 1. Today
 

@@ -124,3 +124,11 @@ repository.
 
 Shipping either in the image would need the source to go with it (GPL), like
 the LinuxBase packages.
+
+`tests/net/alpine_mirror_fetch.sh` (networking test, 2026-11-19) downloads a
+tiny Alpine 3.24 `main` mirror the same way: the signed `APKINDEX.tar.gz`
+(not pinned, it changes with Alpine updates; apk checks its signature with the
+keys in the minirootfs and every package against it) and the packages
+`tree` (GPL-2.0-or-later), `jq` (MIT) and `oniguruma` (BSD-2-Clause). They
+are served to the test VM over HTTP by `tests/net/inet_run.sh`, never put in
+the image or the repository.
