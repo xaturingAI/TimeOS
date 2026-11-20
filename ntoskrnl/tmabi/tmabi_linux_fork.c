@@ -381,6 +381,7 @@ TmLinuxSysFork(
 
     /* 2. Linux state: a copy, with its own descriptor table and no children */
     RtlCopyMemory(ChildData, ParentData, sizeof(*ChildData));
+    TmLinuxSeccompReference(ChildData->SeccompFilter);   /* the child shares the parent's filters */
     ChildData->FdTable = NULL;
     ChildData->RealTimer = NULL;
     ChildData->ParentDeathSignal = 0;

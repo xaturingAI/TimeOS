@@ -29,6 +29,9 @@ TmLinuxForkInitialize(VOID);
 VOID
 NTAPI
 TmLinuxSignalInitialize(VOID);
+VOID
+NTAPI
+TmLinuxConsoleInitialize(VOID);
 
 VOID
 NTAPI
@@ -399,6 +402,7 @@ TmAbiInitialize(VOID)
     TmLinuxFutexInitialize();
     TmLinuxProcInitialize();
     TmLinuxTtyInitialize();
+    TmLinuxConsoleInitialize();
     Personality = TmAbiLinuxPersonality();
     if (Personality != NULL)
     {

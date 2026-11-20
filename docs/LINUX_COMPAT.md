@@ -515,3 +515,15 @@ day, see "Busybox shell set".)
 ## LTP pass rate
 
 Not run yet.
+
+## Audit fixes (2026-11-20)
+
+These rows replace the earlier ones for the same calls.
+
+| # | Call | Status | Notes |
+|---|---|---|---|
+| 317 | seccomp **[booted]** | partial | Rewritten (`tmabi_linux_seccomp.c`, test `l22_seccomp.c`, same binary passes on Linux 7.3). `SET_MODE_STRICT` (read, write, exit, rt_sigreturn; anything else SIGKILL), `SET_MODE_FILTER` (classic BPF checked at install as Linux does; filters stack, fork shares and execve keeps them; most restrictive result wins, newest on a tie; `seccomp_data` with arch `AUDIT_ARCH_X86_64`, ip and both halves of each argument; ERRNO data, TRAP = SIGSYS (killed if SIGSYS is blocked, ignored or default), KILL = killed by SIGSYS, TRACE and USER_NOTIF `-ENOSYS` as with no tracer/listener, LOG allowed; 32768-instruction path limit `-ENOMEM`), `GET_ACTION_AVAIL` (USER_NOTIF `-EOPNOTSUPP`), `GET_NOTIF_SIZES`. Differences: the chain is per process (all threads, as with TSYNC); KILL_THREAD ends the process; `NEW_LISTENER` `-EINVAL`; SIGSYS siginfo has si_code SYS_SECCOMP only. Was: arch read as 0 (every libseccomp filter killed its process), no ALU/memory instructions, a new filter replaced the old one (a sandbox could lift itself), execve dropped the filter, the user `sock_fprog` was read unprobed |
+| 157 | prctl `PR_GET_SECCOMP` / `PR_SET_SECCOMP` | done | the current mode (was always 0); strict or filter as seccomp(2) |
+| 97 / 160 / 302 | getrlimit / setrlimit / prlimit64 | partial | Limits are stored per process, inherited by fork and execve, and read back (was: accepted and forgotten, and getrlimit wrote to user memory outside the exception guard). Unknown resource `-EINVAL`, soft > hard `-EINVAL`, `RLIMIT_NOFILE` hard above 1048576 or infinite `-EPERM`. **Not enforced yet** (open files, stack, core, CPU time). prlimit64 on another process `-EPERM` |
+| 16 | ioctl on the console (`/dev/console`, `/dev/tty`: kernel log) | partial | `TCGETS`/`TCSETS*` and `TIOCGWINSZ`/`TIOCSWINSZ` store and return one termios and window size (36-byte Linux layout; the old fixed answer had `c_cc` one byte off and VSTART wrong); unknown requests `-ENOTTY` (was: success) |
+| 61 | wait4 / waitid reaping | fix | the reaped child's data is read under the signal lock (a reap racing the child's own exit read freed memory: kernel page fault seen in the suite); same for orphan reparenting |

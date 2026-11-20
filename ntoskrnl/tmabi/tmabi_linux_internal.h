@@ -233,9 +233,12 @@ NTSTATUS NTAPI TmLinuxGetsid(_In_ LONG Pid, _Out_ PLONG Sid);
 LONG_PTR TmLinuxSysUnshare(_In_ ULONG Flags);
 NTSTATUS NTAPI TmLinuxGetrlimit(_In_ ULONG Resource, _Out_ PVOID Rlimit);
 NTSTATUS NTAPI TmLinuxSetrlimit(_In_ ULONG Resource, _In_ PVOID Rlimit);
-NTSTATUS NTAPI TmLinuxSeccomp(_In_ ULONG Operation, _In_ ULONG Flags, _In_ PVOID Args);
-NTSTATUS NTAPI TmLinuxCheckSeccomp(_In_ PEPROCESS Process, _In_ ULONG SyscallNumber,
-                                   _Out_ PBOOLEAN Allowed, _Out_ PULONG Action);
+/* tmabi_linux_seccomp.c */
+LONG_PTR TmLinuxSysSeccomp(_In_ ULONG Operation, _In_ ULONG Flags, _In_opt_ PVOID Args);
+BOOLEAN TmLinuxSeccompEnter(_In_ PKTRAP_FRAME Frame, _In_ ULONG SyscallNumber, _Out_ PLONG_PTR Result);
+VOID TmLinuxSeccompReference(_In_opt_ PVOID Filter);
+VOID TmLinuxSeccompRelease(_In_opt_ PVOID Filter);
+LONG_PTR TmLinuxPrctlSeccomp(_In_ BOOLEAN Set, _In_ ULONG64 Mode, _In_ ULONG64 Program);
 
 LONG_PTR TmLinuxErrno(_In_ NTSTATUS Status);
 NTSTATUS TmLinuxCopyUserPath(_In_ PCSTR UserPath, _Outptr_ PCHAR *KernelPath);

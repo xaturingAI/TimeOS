@@ -1821,7 +1821,7 @@ TmLinuxSysPrlimit64(
         Status = TmLinuxSetrlimit(Resource, NewLimit);
         if (!NT_SUCCESS(Status))
         {
-            return (Status == STATUS_ACCESS_VIOLATION) ? -14 : -22;
+            return (Status == STATUS_ACCESS_VIOLATION) ? -14 : (Status == STATUS_ACCESS_DENIED) ? -1 : -22;
         }
     }
     return 0;

@@ -302,12 +302,16 @@ typedef struct _TM_LINUX_PROCESS_DATA {
 
     /* Seccomp (Secure Computing) */
     ULONG SeccompMode;         /* 0=disabled, 1=strict, 2=filter */
-    PVOID SeccompFilter;       /* BPF filter program (if filter mode) */
-    USHORT SeccompFilterLength; /* Number of BPF instructions */
+    PVOID SeccompFilter;       /* newest filter of the chain (tmabi_linux_seccomp.c), referenced */
 
     PVOID FdTable;
 
     ULONG Umask;               /* file mode creation mask */
+    /* Resource limits set by setrlimit/prlimit64 [resource][0 soft, 1 hard];
+     * bit n of RlimitSet: resource n was set (otherwise the default) */
+#define TM_LINUX_RLIMIT_COUNT 16
+    ULONG64 Rlimit[TM_LINUX_RLIMIT_COUNT][2];
+    ULONG RlimitSet;
     LONG Nice;
     ULONG Personality;
     ULONG GroupCount;

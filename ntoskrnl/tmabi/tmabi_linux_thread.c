@@ -1231,6 +1231,7 @@ TmLinuxThreadComm(
 #define TM_PR_SET_NAME              15
 #define TM_PR_GET_NAME              16
 #define TM_PR_GET_SECCOMP           21
+#define TM_PR_SET_SECCOMP           22
 #define TM_PR_SET_TIMERSLACK        29
 #define TM_PR_GET_TIMERSLACK        30
 #define TM_PR_SET_MM                35
@@ -1309,7 +1310,9 @@ TmLinuxSysPrctl(
             TmLinuxThreadComm(Thread, Name);
             return TmLinuxCopyToUser((PVOID)(ULONG_PTR)Arg2, Name, sizeof(Name), 1);
         case TM_PR_GET_SECCOMP:
-            return 0;
+            return TmLinuxPrctlSeccomp(FALSE, 0, 0);
+        case TM_PR_SET_SECCOMP:
+            return TmLinuxPrctlSeccomp(TRUE, Arg2, Arg3);
         case TM_PR_SET_TIMERSLACK:
             Data->TimerSlack = Arg2;
             return 0;

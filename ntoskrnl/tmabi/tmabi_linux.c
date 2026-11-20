@@ -13,6 +13,46 @@
 #define NDEBUG
 #include <debug.h>
 
+/*
+ * Settings of the console tty (/dev/console, /dev/tty: output to the kernel
+ * log, no input), for ioctl TCGETS/TCSETS* and TIOCGWINSZ/TIOCSWINSZ. Linux's
+ * x86-64 struct termios is 36 bytes: c_iflag, c_oflag, c_cflag, c_lflag,
+ * c_line, c_cc[19]. Starts as "stty sane", like tmabi_linux_tty.c.
+ */
+static FAST_MUTEX TmConsoleLock;
+static UCHAR TmConsoleTermios[36];
+static USHORT TmConsoleWinsize[4] = { 25, 80, 0, 0 };
+static BOOLEAN TmConsoleReady;
+
+/* Once at boot, from TmAbiInitializeRegistry */
+VOID
+NTAPI
+TmLinuxConsoleInitialize(VOID)
+{
+    ExInitializeFastMutex(&TmConsoleLock);
+}
+
+static
+VOID
+TmConsoleTermiosInit(VOID)
+{
+    static const UCHAR Cc[17] = { 0x03, 0x1C, 0x7F, 0x15, 0x04, 0, 1, 0, 0x11, 0x13, 0x1A, 0, 0x12, 0x0F, 0x17,
+                                  0x16, 0 };
+    ULONG Flags[4] = { 0x0500,     /* ICRNL | IXON */
+                       0x0005,     /* OPOST | ONLCR */
+                       0x04BF,     /* B38400 | CS8 | CREAD | HUPCL */
+                       0x8A3B };   /* ISIG ICANON ECHO ECHOE ECHOK ECHOCTL ECHOKE IEXTEN */
+
+    if (TmConsoleReady)
+    {
+        return;
+    }
+    RtlCopyMemory(TmConsoleTermios, Flags, sizeof(Flags));
+    TmConsoleTermios[16] = 0;                       /* c_line */
+    RtlCopyMemory(TmConsoleTermios + 17, Cc, sizeof(Cc));
+    TmConsoleReady = TRUE;
+}
+
 /* Forward declarations for process management functions */
 NTSTATUS NTAPI TmLinuxFork(_Out_ PHANDLE ChildProcessHandle, _Out_ PCLIENT_ID ChildClientId);
 NTSTATUS NTAPI TmLinuxVfork(_Out_ PHANDLE ChildProcessHandle, _Out_ PCLIENT_ID ChildClientId);
@@ -656,6 +696,10 @@ TmAbiLinuxLoadImage(
             OldData->FdTable = NULL;
             LinuxData->ChildSubreaper = OldData->ChildSubreaper;
             LinuxData->NoNewPrivs = OldData->NoNewPrivs;
+            /* seccomp stays through execve (the chain moves to the new data) */
+            LinuxData->SeccompMode = OldData->SeccompMode;
+            LinuxData->SeccompFilter = OldData->SeccompFilter;
+            OldData->SeccompFilter = NULL;
             LinuxData->ParentDeathSignal = OldData->ParentDeathSignal;
             LinuxData->TimerSlack = OldData->TimerSlack;
             LinuxData->RealTimer = OldData->RealTimer;
@@ -686,6 +730,8 @@ TmAbiLinuxLoadImage(
                 }
             }
             LinuxData->Umask = OldData->Umask;
+            RtlCopyMemory(LinuxData->Rlimit, OldData->Rlimit, sizeof(LinuxData->Rlimit));
+            LinuxData->RlimitSet = OldData->RlimitSet;
             LinuxData->Nice = OldData->Nice;
             LinuxData->Personality = OldData->Personality;
             LinuxData->GroupCount = OldData->GroupCount;
@@ -1322,6 +1368,7 @@ TmAbiLinuxProcessDestroy(
     }
     TmLinuxMountRelease(LinuxData);
     TmLinuxMmRelease(LinuxData->Mm);
+    TmLinuxSeccompRelease(LinuxData->SeccompFilter);
     ExFreePoolWithTag(LinuxData, 'nLmT');
 }
 
@@ -1383,37 +1430,15 @@ TmAbiLinuxSyscallDispatchOne(
     PEPROCESS Process = PsGetCurrentProcess();
     PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Process->AbiProcessData;
     
-    /* Check seccomp before executing syscall */
+    /* seccomp (tmabi_linux_seccomp.c): the filters decide before the call runs */
     if (LinuxData != NULL && LinuxData->SeccompMode != 0)
     {
-        BOOLEAN Allowed;
-        ULONG Action;
-        
-        TmLinuxCheckSeccomp(Process, SyscallNum, &Allowed, &Action);
-        
-        if (!Allowed)
+        LONG_PTR SeccompResult;
+
+        if (!TmLinuxSeccompEnter(Frame, SyscallNum, &SeccompResult))
         {
-            DPRINT1("TMABI LINUX: Syscall %lu blocked by seccomp (action=%lu)\n", SyscallNum, Action);
-            
-            if (Action == 1)  /* SECCOMP_RET_KILL_PROCESS */
-            {
-                /* Kill the process */
-                PsTerminateProcess(Process, STATUS_ACCESS_DENIED);
-                return;
-            }
-            else if (Action == 2)  /* SECCOMP_RET_TRAP */
-            {
-                /* Send SIGSYS signal */
-                TmLinuxDeliverSignal(Process, 31);  /* SIGSYS */
-                Frame->Rax = (ULONG_PTR)-38;  /* -ENOSYS */
-                return;
-            }
-            else
-            {
-                /* Return error */
-                Frame->Rax = (ULONG_PTR)-1;  /* -EPERM */
-                return;
-            }
+            Frame->Rax = (ULONG_PTR)SeccompResult;
+            return;
         }
     }
     
@@ -1661,69 +1686,42 @@ TmAbiLinuxSyscallDispatchOne(
             /* Terminal I/O ioctls */
             switch (request)
             {
-                case 0x5401:  /* TCGETS - Get terminal attributes */
+                case 0x5401:  /* TCGETS */
+                case 0x5402:  /* TCSETS */
+                case 0x5403:  /* TCSETSW */
+                case 0x5404:  /* TCSETSF */
                 {
-                    /* struct termios */
-                    typedef struct {
-                        ULONG c_iflag;
-                        ULONG c_oflag;
-                        ULONG c_cflag;
-                        ULONG c_lflag;
-                        UCHAR c_cc[32];
-                    } TERMIO;
-                    
+                    /* The console (/dev/console, /dev/tty: output to the
+                     * kernel log, no input) has one termios, as a Linux tty
+                     * does. It is stored and returned; it changes nothing
+                     * since the console has no line discipline (terminals
+                     * from tmterm and ptys are TM_SPECIAL_TTY, above). */
+                    LONG_PTR Result = 0;
+
+                    ExAcquireFastMutex(&TmConsoleLock);
+                    TmConsoleTermiosInit();
                     __try
                     {
-                        ProbeForWrite(argp, sizeof(TERMIO), 1);
-                        RtlZeroMemory(argp, sizeof(TERMIO));
-                        
-                        TERMIO *Term = (TERMIO *)argp;
-                        
-                        /* Set reasonable defaults */
-                        Term->c_iflag = 0x2D00;  /* ICRNL | IXON | IXANY | IMAXBEL */
-                        Term->c_oflag = 0x0005;  /* OPOST | ONLCR */
-                        Term->c_cflag = 0x00BF;  /* B38400 | CS8 | CREAD */
-                        Term->c_lflag = 0x8A3B;  /* ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN */
-                        
-                        /* Control characters */
-                        Term->c_cc[0] = 3;    /* VINTR = Ctrl+C */
-                        Term->c_cc[1] = 28;   /* VQUIT = Ctrl+\ */
-                        Term->c_cc[2] = 127;  /* VERASE = DEL */
-                        Term->c_cc[3] = 21;   /* VKILL = Ctrl+U */
-                        Term->c_cc[4] = 4;    /* VEOF = Ctrl+D */
-                        Term->c_cc[5] = 0;    /* VTIME */
-                        Term->c_cc[6] = 1;    /* VMIN */
-                        Term->c_cc[7] = 0;    /* VSWTC */
-                        Term->c_cc[8] = 26;   /* VSTART = Ctrl+Z */
-                        Term->c_cc[9] = 19;   /* VSTOP = Ctrl+S */
-                        Term->c_cc[10] = 26;  /* VSUSP = Ctrl+Z */
-                        Term->c_cc[11] = 255; /* VEOL */
-                        Term->c_cc[12] = 18;  /* VREPRINT = Ctrl+R */
-                        Term->c_cc[13] = 15;  /* VDISCARD = Ctrl+O */
-                        Term->c_cc[14] = 23;  /* VWERASE = Ctrl+W */
-                        Term->c_cc[15] = 22;  /* VLNEXT = Ctrl+V */
-                        Term->c_cc[16] = 0;   /* VEOL2 */
-                        
-                        Frame->Rax = 0;
+                        if (request == 0x5401)
+                        {
+                            ProbeForWrite(argp, sizeof(TmConsoleTermios), 1);
+                            RtlCopyMemory(argp, TmConsoleTermios, sizeof(TmConsoleTermios));
+                        }
+                        else
+                        {
+                            UCHAR New[sizeof(TmConsoleTermios)];
+
+                            ProbeForRead(argp, sizeof(New), 1);
+                            RtlCopyMemory(New, argp, sizeof(New));
+                            RtlCopyMemory(TmConsoleTermios, New, sizeof(New));
+                        }
                     }
                     __except (EXCEPTION_EXECUTE_HANDLER)
                     {
-                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                        Result = -14;   /* -EFAULT */
                     }
-                    break;
-                }
-                
-                case 0x5402:  /* TCSETS - Set terminal attributes */
-                {
-                    /* Just accept the settings for now */
-                    Frame->Rax = 0;
-                    break;
-                }
-                
-                case 0x5403:  /* TCSETSW - Set terminal attributes (wait for output) */
-                case 0x5404:  /* TCSETSF - Set terminal attributes (wait for output, flush input) */
-                {
-                    Frame->Rax = 0;
+                    ExReleaseFastMutex(&TmConsoleLock);
+                    Frame->Rax = (ULONG_PTR)Result;
                     break;
                 }
                 
@@ -1805,45 +1803,40 @@ TmAbiLinuxSyscallDispatchOne(
                     break;
                 }
                 
-                case 0x5413:  /* TIOCGWINSZ - Get window size */
+                case 0x5413:  /* TIOCGWINSZ */
+                case 0x5414:  /* TIOCSWINSZ */
                 {
-                    /* struct winsize */
-                    typedef struct {
-                        USHORT ws_row;
-                        USHORT ws_col;
-                        USHORT ws_xpixel;
-                        USHORT ws_ypixel;
-                    } WINSIZE;
-                    
+                    LONG_PTR Result = 0;
+
+                    ExAcquireFastMutex(&TmConsoleLock);
                     __try
                     {
-                        ProbeForWrite(argp, sizeof(WINSIZE), sizeof(USHORT));
-                        
-                        WINSIZE *WinSize = (WINSIZE *)argp;
-                        WinSize->ws_row = 24;
-                        WinSize->ws_col = 80;
-                        WinSize->ws_xpixel = 0;
-                        WinSize->ws_ypixel = 0;
-                        
-                        Frame->Rax = 0;
+                        if (request == 0x5413)
+                        {
+                            ProbeForWrite(argp, sizeof(TmConsoleWinsize), sizeof(USHORT));
+                            RtlCopyMemory(argp, TmConsoleWinsize, sizeof(TmConsoleWinsize));
+                        }
+                        else
+                        {
+                            USHORT New[4];
+
+                            ProbeForRead(argp, sizeof(New), sizeof(USHORT));
+                            RtlCopyMemory(New, argp, sizeof(New));
+                            RtlCopyMemory(TmConsoleWinsize, New, sizeof(New));
+                        }
                     }
                     __except (EXCEPTION_EXECUTE_HANDLER)
                     {
-                        Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
+                        Result = -14;   /* -EFAULT */
                     }
-                    break;
-                }
-                
-                case 0x5414:  /* TIOCSWINSZ - Set window size */
-                {
-                    /* Just accept it for now */
-                    Frame->Rax = 0;
+                    ExReleaseFastMutex(&TmConsoleLock);
+                    Frame->Rax = (ULONG_PTR)Result;
                     break;
                 }
                 
                 default:
-                    /* Unknown ioctl - return success for compatibility */
-                    Frame->Rax = 0;
+                    /* What Linux answers for a request a tty does not know */
+                    Frame->Rax = (ULONG_PTR)-25;  /* -ENOTTY */
                     break;
             }
             break;
@@ -3148,25 +3141,8 @@ TmAbiLinuxSyscallDispatchOne(
         }
         
         case 317:  /* sys_seccomp */
-        {
-            ULONG operation = (ULONG)Frame->Rdi;
-            ULONG flags = (ULONG)Frame->Rsi;
-            PVOID args = (PVOID)Frame->Rdx;
-            
-            DPRINT1("TMABI LINUX: sys_seccomp(operation=%lu, flags=0x%lx)\n", operation, flags);
-            
-            NTSTATUS Status = TmLinuxSeccomp(operation, flags, args);
-            
-            if (NT_SUCCESS(Status))
-            {
-                Frame->Rax = 0;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
-            }
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSeccomp((ULONG)Frame->Rdi, (ULONG)Frame->Rsi, (PVOID)Frame->Rdx);
             break;
-        }
         
         case 229:
         {
@@ -3604,14 +3580,8 @@ TmAbiLinuxSyscallDispatchOne(
             
             NTSTATUS Status = TmLinuxGetrlimit(resource, rlimit);
             
-            if (NT_SUCCESS(Status))
-            {
-                Frame->Rax = 0;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-14;  /* -EFAULT */
-            }
+            Frame->Rax = NT_SUCCESS(Status) ? 0 :
+                         (ULONG_PTR)((Status == STATUS_ACCESS_VIOLATION) ? -14 : -22);  /* -EFAULT, -EINVAL */
             break;
         }
         
@@ -3624,14 +3594,9 @@ TmAbiLinuxSyscallDispatchOne(
             
             NTSTATUS Status = TmLinuxSetrlimit(resource, rlimit);
             
-            if (NT_SUCCESS(Status))
-            {
-                Frame->Rax = 0;
-            }
-            else
-            {
-                Frame->Rax = (ULONG_PTR)-22;  /* -EINVAL */
-            }
+            Frame->Rax = NT_SUCCESS(Status) ? 0 :
+                         (ULONG_PTR)((Status == STATUS_ACCESS_VIOLATION) ? -14 :     /* -EFAULT */
+                                     (Status == STATUS_ACCESS_DENIED) ? -1 : -22);    /* -EPERM, -EINVAL */
             break;
         }
         

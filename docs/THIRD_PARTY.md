@@ -140,3 +140,16 @@ described by the proc(5) manual page and seen in the output of the files on
 Linux 7.3 (column widths, field order). CPU flag names are the names Linux
 prints for the CPUID feature bits; the bits are from the Intel SDM and the AMD
 APM. No Linux source was used or copied.
+
+## seccomp and classic BPF constants (2026-11-20)
+
+`ntoskrnl/tmabi/tmabi_linux_seccomp.c` uses the values of the Linux UAPI
+headers `linux/seccomp.h` (operations, filter flags, `SECCOMP_RET_*`, the
+layout of `struct seccomp_data` and `struct seccomp_notif_sizes`),
+`linux/filter.h` / `linux/bpf_common.h` (classic BPF instruction encoding,
+`BPF_MAXINSNS`, `BPF_MEMWORDS`) and `linux/audit.h` (`AUDIT_ARCH_X86_64`).
+Values only (GPL-2.0 WITH Linux-syscall-note). The behaviour (which
+instructions a filter may use, action precedence, the path limit) follows the
+seccomp(2) manual page and `Documentation/userspace-api/seccomp_filter.rst`,
+and was checked with `tests/linux-abi/l22_seccomp.c` on Linux 7.3. No kernel
+source was copied.

@@ -640,6 +640,7 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmrandom_core.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_proc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_procsys.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_seccomp.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_tty.c)
     add_definitions(-DENABLE_TM_LINUX_ABI)
     if(ENABLE_TM_LINUX_VDSO)

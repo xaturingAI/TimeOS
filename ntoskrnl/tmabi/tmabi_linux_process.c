@@ -1854,9 +1854,59 @@ TmLinuxSysUnshare(
 }
 
 /*
+ * Resource limits (getrlimit, setrlimit, prlimit64). Kept per process in
+ * TM_LINUX_PROCESS_DATA: inherited by fork (the data is copied) and exec
+ * (copied in TmAbiLinuxProcessCreate), as on Linux. Values follow a default
+ * Linux system until a program sets them. Stored and reported; enforcement
+ * is listed in docs/LINUX_COMPAT.md (not enforced yet).
+ */
+#define TM_RLIM_INFINITY    0xFFFFFFFFFFFFFFFFULL
+
+static
+VOID
+TmLinuxDefaultRlimit(
+    _In_ ULONG Resource,
+    _Out_ PULONG64 Current,
+    _Out_ PULONG64 Maximum)
+{
+    *Current = *Maximum = TM_RLIM_INFINITY;
+    switch (Resource)
+    {
+        case 3:  /* RLIMIT_STACK */      *Current = 8 * 1024 * 1024; break;
+        case 4:  /* RLIMIT_CORE */       *Current = 0; break;
+        case 6:  /* RLIMIT_NPROC */      *Current = *Maximum = 1024; break;
+        case 7:  /* RLIMIT_NOFILE */     *Current = 1024; *Maximum = 4096; break;
+        case 8:  /* RLIMIT_MEMLOCK */    *Current = *Maximum = 8 * 1024 * 1024; break;
+        case 11: /* RLIMIT_SIGPENDING */ *Current = *Maximum = 1024; break;
+        case 12: /* RLIMIT_MSGQUEUE */   *Current = *Maximum = 819200; break;
+        case 13: /* RLIMIT_NICE */       *Current = *Maximum = 0; break;
+        case 14: /* RLIMIT_RTPRIO */     *Current = *Maximum = 0; break;
+        default: break;
+    }
+}
+
+static
+VOID
+TmLinuxCurrentRlimit(
+    _In_opt_ PTM_LINUX_PROCESS_DATA Data,
+    _In_ ULONG Resource,
+    _Out_ PULONG64 Current,
+    _Out_ PULONG64 Maximum)
+{
+    if (Data != NULL && (Data->RlimitSet & (1UL << Resource)))
+    {
+        *Current = Data->Rlimit[Resource][0];
+        *Maximum = Data->Rlimit[Resource][1];
+        return;
+    }
+    TmLinuxDefaultRlimit(Resource, Current, Maximum);
+}
+
+/*
  * TmLinuxGetrlimit
- * 
- * Implement getrlimit() syscall - Get resource limits.
+ *
+ * STATUS_INVALID_PARAMETER for an unknown resource (-EINVAL),
+ * STATUS_ACCESS_VIOLATION for a bad pointer (-EFAULT).
  */
 NTSTATUS
 NTAPI
@@ -1864,92 +1914,30 @@ TmLinuxGetrlimit(
     _In_ ULONG Resource,
     _Out_ PVOID Rlimit)
 {
-    DPRINT1("TMABI LINUX: getrlimit(resource=%lu)\n", Resource);
-    
-    /* Resource limits */
-    typedef struct {
-        ULONG64 rlim_cur;  /* Soft limit */
-        ULONG64 rlim_max;  /* Hard limit */
-    } RLIMIT;
-    
-    RLIMIT *Rlim = (RLIMIT *)Rlimit;
-    
+    ULONG64 Value[2];
+
+    if (Resource >= TM_LINUX_RLIMIT_COUNT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    TmLinuxCurrentRlimit(PsGetCurrentProcess()->AbiProcessData, Resource, &Value[0], &Value[1]);
     __try
     {
-        ProbeForWrite(Rlimit, sizeof(RLIMIT), sizeof(ULONG64));
+        ProbeForWrite(Rlimit, sizeof(Value), sizeof(ULONG));
+        RtlCopyMemory(Rlimit, Value, sizeof(Value));
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         return STATUS_ACCESS_VIOLATION;
     }
-    
-    /* Set default limits */
-    Rlim->rlim_cur = 0xFFFFFFFFFFFFFFFFULL;  /* Unlimited */
-    Rlim->rlim_max = 0xFFFFFFFFFFFFFFFFULL;
-    
-    /* Resource types */
-    #define RLIMIT_CPU      0   /* CPU time in seconds */
-    #define RLIMIT_FSIZE    1   /* Maximum filesize */
-    #define RLIMIT_DATA     2   /* Maximum data size */
-    #define RLIMIT_STACK    3   /* Maximum stack size */
-    #define RLIMIT_CORE     4   /* Maximum core file size */
-    #define RLIMIT_RSS      5   /* Maximum resident set size */
-    #define RLIMIT_NPROC    6   /* Maximum number of processes */
-    #define RLIMIT_NOFILE   7   /* Maximum number of open files */
-    #define RLIMIT_MEMLOCK  8   /* Maximum locked-in-memory address space */
-    #define RLIMIT_AS       9   /* Maximum address space */
-    #define RLIMIT_LOCKS    10  /* Maximum number of file locks */
-    #define RLIMIT_SIGPENDING 11 /* Maximum number of pending signals */
-    #define RLIMIT_MSGQUEUE 12  /* Maximum bytes in POSIX message queues */
-    
-    /* Set specific limits based on resource type */
-    switch (Resource)
-    {
-        case RLIMIT_STACK:
-            Rlim->rlim_cur = 8 * 1024 * 1024;  /* 8MB soft limit */
-            Rlim->rlim_max = 0xFFFFFFFFFFFFFFFFULL;  /* Unlimited hard limit */
-            break;
-            
-        case RLIMIT_NOFILE:
-            Rlim->rlim_cur = 1024;  /* 1024 open files */
-            Rlim->rlim_max = 4096;  /* 4096 max */
-            break;
-            
-        case RLIMIT_NPROC:
-            Rlim->rlim_cur = 1024;  /* 1024 processes */
-            Rlim->rlim_max = 4096;  /* 4096 max */
-            break;
-            
-        case RLIMIT_MEMLOCK:
-            Rlim->rlim_cur = 64 * 1024 * 1024;  /* 64MB */
-            Rlim->rlim_max = 64 * 1024 * 1024;
-            break;
-            
-        case RLIMIT_MSGQUEUE:
-            Rlim->rlim_cur = 819200;  /* 800KB */
-            Rlim->rlim_max = 819200;
-            break;
-            
-        case RLIMIT_SIGPENDING:
-            Rlim->rlim_cur = 1024;  /* 1024 pending signals */
-            Rlim->rlim_max = 4096;
-            break;
-            
-        default:
-            /* Unlimited for other resources */
-            break;
-    }
-    
-    DPRINT1("TMABI LINUX: Resource %lu limits: cur=0x%llx, max=0x%llx\n",
-            Resource, Rlim->rlim_cur, Rlim->rlim_max);
-    
     return STATUS_SUCCESS;
 }
 
 /*
  * TmLinuxSetrlimit
- * 
- * Implement setrlimit() syscall - Set resource limits.
+ *
+ * Stores the new limits. Every process is root until users exist, which has
+ * CAP_SYS_RESOURCE, so raising the hard limit is allowed (setrlimit(2)).
  */
 NTSTATUS
 NTAPI
@@ -1957,43 +1945,38 @@ TmLinuxSetrlimit(
     _In_ ULONG Resource,
     _In_ PVOID Rlimit)
 {
-    DPRINT1("TMABI LINUX: setrlimit(resource=%lu)\n", Resource);
-    
-    typedef struct {
-        ULONG64 rlim_cur;
-        ULONG64 rlim_max;
-    } RLIMIT;
-    
-    RLIMIT Rlim;
-    
+    PTM_LINUX_PROCESS_DATA Data = PsGetCurrentProcess()->AbiProcessData;
+    ULONG64 Value[2];
+
     __try
     {
-        ProbeForRead(Rlimit, sizeof(RLIMIT), sizeof(ULONG64));
-        RtlCopyMemory(&Rlim, Rlimit, sizeof(RLIMIT));
+        ProbeForRead(Rlimit, sizeof(Value), sizeof(ULONG));
+        RtlCopyMemory(Value, Rlimit, sizeof(Value));
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         return STATUS_ACCESS_VIOLATION;
     }
-    
-    /* Validate limits */
-    if (Rlim.rlim_cur > Rlim.rlim_max)
+    if (Resource >= TM_LINUX_RLIMIT_COUNT || Value[0] > Value[1])
     {
-        DPRINT1("TMABI LINUX: Invalid limits: cur > max\n");
         return STATUS_INVALID_PARAMETER;
     }
-    
-    /* For now, just accept the limits */
-    /* In a full implementation, we would:
-     * 1. Check permissions (CAP_SYS_RESOURCE for raising hard limit)
-     * 2. Store limits in process data
-     * 3. Enforce limits in relevant syscalls
-     * 4. Send SIGXCPU/SIGXFSZ when limits exceeded
-     */
-    
-    DPRINT1("TMABI LINUX: Resource %lu limits set: cur=0x%llx, max=0x%llx\n",
-            Resource, Rlim.rlim_cur, Rlim.rlim_max);
-    
+    /* RLIMIT_NOFILE above the kernel's nr_open (1048576) is EPERM on Linux */
+    if (Resource == 7 && Value[1] != TM_RLIM_INFINITY && Value[1] > 1048576)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    if (Resource == 7 && Value[1] == TM_RLIM_INFINITY)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    if (Data == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Data->Rlimit[Resource][0] = Value[0];
+    Data->Rlimit[Resource][1] = Value[1];
+    Data->RlimitSet |= 1UL << Resource;
     return STATUS_SUCCESS;
 }
 
@@ -3129,455 +3112,4 @@ TmLinuxGetContainerStats(
     return STATUS_SUCCESS;
 }
 
-/*
- * TmLinuxSeccomp
- * 
- * Implement seccomp() syscall - Secure computing mode.
- * Provides system call filtering for security with full BPF support.
- */
-NTSTATUS
-NTAPI
-TmLinuxSeccomp(
-    _In_ ULONG Operation,
-    _In_ ULONG Flags,
-    _In_ PVOID Args)
-{
-    PEPROCESS CurrentProcess = PsGetCurrentProcess();
-    PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)CurrentProcess->AbiProcessData;
-    
-    DPRINT1("TMABI LINUX: seccomp(operation=%lu, flags=0x%lx)\n", Operation, Flags);
-    
-    /* Seccomp operations */
-    #define SECCOMP_SET_MODE_STRICT    0
-    #define SECCOMP_SET_MODE_FILTER    1
-    #define SECCOMP_GET_ACTION_AVAIL   2
-    #define SECCOMP_GET_NOTIF_SIZES    3
-    
-    if (LinuxData == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    
-    switch (Operation)
-    {
-        case SECCOMP_SET_MODE_STRICT:
-        {
-            DPRINT1("TMABI LINUX: Entering strict seccomp mode\n");
-            
-            /* Strict mode: only allow read, write, exit, and sigreturn */
-            /* All other syscalls result in SIGKILL */
-            
-            /* Set strict mode flag in process data */
-            LinuxData->SeccompMode = 1;  /* Strict mode */
-            
-            /* In strict mode, we only allow these syscalls:
-             * - read (0)
-             * - write (1)
-             * - exit (60)
-             * - exit_group (231)
-             * - rt_sigreturn (15)
-             */
-            
-            DPRINT1("TMABI LINUX: Process now in strict seccomp mode\n");
-            break;
-        }
-        
-        case SECCOMP_SET_MODE_FILTER:
-        {
-            DPRINT1("TMABI LINUX: Setting seccomp filter\n");
-            
-            /* Filter mode: use BPF program to filter syscalls */
-            /* Args points to a sock_fprog structure with BPF filter */
-            
-            if (Args == NULL)
-            {
-                return STATUS_INVALID_PARAMETER;
-            }
-            
-            /* Validate BPF program */
-            
-            PSOCK_FPROG Fprog = (PSOCK_FPROG)Args;
-            
-            /* Validate instruction count */
-            if (Fprog->len == 0 || Fprog->len > 4096)
-            {
-                DPRINT1("TMABI LINUX: Invalid BPF program length: %u\n", Fprog->len);
-                return STATUS_INVALID_PARAMETER;
-            }
-            
-            /* Validate filter pointer */
-            if (Fprog->filter == NULL)
-            {
-                return STATUS_INVALID_PARAMETER;
-            }
-            
-            __try
-            {
-                ProbeForRead(Fprog->filter, Fprog->len * sizeof(SOCK_FILTER), sizeof(ULONG));
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return STATUS_ACCESS_VIOLATION;
-            }
-            
-            /* Allocate and copy BPF program */
-            PSOCK_FILTER BpfProgram = ExAllocatePoolWithTag(
-                NonPagedPool, Fprog->len * sizeof(SOCK_FILTER), 'sBpT');
-            
-            if (BpfProgram == NULL)
-            {
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            
-            __try
-            {
-                RtlCopyMemory(BpfProgram, Fprog->filter, Fprog->len * sizeof(SOCK_FILTER));
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                ExFreePoolWithTag(BpfProgram, 'sBpT');
-                return STATUS_ACCESS_VIOLATION;
-            }
-            
-            /* Store filter in process data */
-            LinuxData->SeccompMode = 2;  /* Filter mode */
-            LinuxData->SeccompFilter = BpfProgram;
-            LinuxData->SeccompFilterLength = Fprog->len;
-            
-            DPRINT1("TMABI LINUX: Seccomp BPF filter set with %u instructions\n", Fprog->len);
-            break;
-        }
-        
-        case SECCOMP_GET_ACTION_AVAIL:
-        {
-            DPRINT1("TMABI LINUX: Getting available seccomp actions\n");
-            
-            /* Return available actions */
-            /* SECCOMP_RET_KILL_PROCESS, SECCOMP_RET_TRAP, etc. */
-            
-            __try
-            {
-                ProbeForWrite(Args, sizeof(ULONG), sizeof(ULONG));
-                *(PULONG)Args = 0x00000001;  /* SECCOMP_RET_KILL_PROCESS available */
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return STATUS_ACCESS_VIOLATION;
-            }
-            break;
-        }
-        
-        case SECCOMP_GET_NOTIF_SIZES:
-        {
-            DPRINT1("TMABI LINUX: Getting notification sizes\n");
-            
-            /* Return notification structure sizes */
-            /* This is for user notification (seccomp_unotify) */
-            
-            __try
-            {
-                ProbeForWrite(Args, 16, sizeof(ULONG));
-                ((PULONG)Args)[0] = 0;   /* seccomp_data size */
-                ((PULONG)Args)[1] = 0;   /* seccomp_notif size */
-                ((PULONG)Args)[2] = 0;   /* seccomp_notif_resp size */
-                ((PULONG)Args)[3] = 0;   /* seccomp_notif_addfd size */
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return STATUS_ACCESS_VIOLATION;
-            }
-            break;
-        }
-        
-        default:
-        {
-            DPRINT1("TMABI LINUX: Unknown seccomp operation: %lu\n", Operation);
-            return STATUS_INVALID_PARAMETER;
-        }
-    }
-    
-    return STATUS_SUCCESS;
-}
-
-/*
- * TmLinuxEvaluateBpf
- * 
- * Evaluate a BPF (Berkeley Packet Filter) program for seccomp.
- * Returns the action to take (ALLOW, KILL, TRAP, ERRNO, etc.).
- */
-static ULONG
-TmLinuxEvaluateBpf(
-    _In_ PSOCK_FILTER Program,
-    _In_ USHORT ProgramLength,
-    _In_ ULONG SyscallNumber,
-    _In_ ULONG64 Arg0,
-    _In_ ULONG64 Arg1,
-    _In_ ULONG64 Arg2,
-    _In_ ULONG64 Arg3,
-    _In_ ULONG64 Arg4,
-    _In_ ULONG64 Arg5)
-{
-    ULONG Accumulator = 0;
-    ULONG Pc = 0;  /* Program counter */
-    
-    /* BPF instruction classes */
-    #define BPF_LD   0x00  /* Load */
-    #define BPF_LDX  0x01  /* Load index */
-    #define BPF_ST   0x02  /* Store */
-    #define BPF_STX  0x03  /* Store index */
-    #define BPF_ALU  0x04  /* Arithmetic/Logic */
-    #define BPF_JMP  0x05  /* Jump */
-    #define BPF_RET  0x06  /* Return */
-    #define BPF_MISC 0x07  /* Miscellaneous */
-    
-    /* BPF jump operations */
-    #define BPF_JA   0x00  /* Jump always */
-    #define BPF_JEQ  0x10  /* Jump if equal */
-    #define BPF_JGT  0x20  /* Jump if greater than */
-    #define BPF_JGE  0x30  /* Jump if greater or equal */
-    #define BPF_JSET 0x40  /* Jump if set */
-    
-    /* BPF source modes */
-    #define BPF_K    0x00  /* Constant */
-    #define BPF_X    0x08  /* Index register */
-    
-    /* Seccomp data offsets */
-    #define SECCOMP_DATA_NR_OFFSET      0   /* Syscall number */
-    #define SECCOMP_DATA_ARCH_OFFSET    4   /* Architecture */
-    #define SECCOMP_DATA_IP_OFFSET      8   /* Instruction pointer */
-    #define SECCOMP_DATA_ARGS_OFFSET    16  /* Arguments (6 x 8 bytes) */
-    
-    /* Seccomp return values */
-    #define SECCOMP_RET_KILL_PROCESS 0x80000000
-    #define SECCOMP_RET_KILL_THREAD  0x00000000
-    #define SECCOMP_RET_TRAP         0x00030000
-    #define SECCOMP_RET_ERRNO        0x00050000
-    #define SECCOMP_RET_TRACE        0x7ff00000
-    #define SECCOMP_RET_LOG          0x7ffc0000
-    #define SECCOMP_RET_ALLOW        0x7fff0000
-    
-    while (Pc < ProgramLength)
-    {
-        SOCK_FILTER *Insn = &Program[Pc];
-        USHORT Code = Insn->code;
-        UCHAR Jt = Insn->jt;
-        UCHAR Jf = Insn->jf;
-        ULONG K = Insn->k;
-        
-        Pc++;  /* Default: advance to next instruction */
-        
-        switch (Code & 0x07)  /* Instruction class */
-        {
-            case BPF_LD:
-            {
-                /* Load value into accumulator */
-                if ((Code & 0xE0) == 0x00)  /* BPF_W (word) */
-                {
-                    if (K == SECCOMP_DATA_NR_OFFSET)
-                    {
-                        Accumulator = SyscallNumber;
-                    }
-                    else if (K >= SECCOMP_DATA_ARGS_OFFSET && K < SECCOMP_DATA_ARGS_OFFSET + 48)
-                    {
-                        /* Load argument */
-                        ULONG ArgIndex = (K - SECCOMP_DATA_ARGS_OFFSET) / 8;
-                        ULONG64 Args[6] = {Arg0, Arg1, Arg2, Arg3, Arg4, Arg5};
-                        Accumulator = (ULONG)(Args[ArgIndex] & 0xFFFFFFFF);
-                    }
-                    else
-                    {
-                        Accumulator = 0;
-                    }
-                }
-                break;
-            }
-            
-            case BPF_JMP:
-            {
-                ULONG JumpOp = Code & 0xF0;
-                
-                switch (JumpOp)
-                {
-                    case BPF_JA:
-                        /* Jump always */
-                        Pc = Pc + K;
-                        break;
-                        
-                    case BPF_JEQ:
-                        /* Jump if equal */
-                        if (Accumulator == K)
-                        {
-                            Pc = Pc + Jt;
-                        }
-                        else
-                        {
-                            Pc = Pc + Jf;
-                        }
-                        break;
-                        
-                    case BPF_JGT:
-                        /* Jump if greater than */
-                        if (Accumulator > K)
-                        {
-                            Pc = Pc + Jt;
-                        }
-                        else
-                        {
-                            Pc = Pc + Jf;
-                        }
-                        break;
-                        
-                    case BPF_JGE:
-                        /* Jump if greater or equal */
-                        if (Accumulator >= K)
-                        {
-                            Pc = Pc + Jt;
-                        }
-                        else
-                        {
-                            Pc = Pc + Jf;
-                        }
-                        break;
-                        
-                    case BPF_JSET:
-                        /* Jump if set (bitwise AND) */
-                        if (Accumulator & K)
-                        {
-                            Pc = Pc + Jt;
-                        }
-                        else
-                        {
-                            Pc = Pc + Jf;
-                        }
-                        break;
-                }
-                break;
-            }
-            
-            case BPF_RET:
-            {
-                /* Return value */
-                return K;
-            }
-            
-            default:
-            {
-                /* Unsupported instruction */
-                DPRINT1("TMABI LINUX: Unsupported BPF instruction: 0x%x\n", Code);
-                return SECCOMP_RET_KILL_PROCESS;
-            }
-        }
-    }
-    
-    /* If we reach here, no return statement was executed */
-    /* Default to kill for safety */
-    return SECCOMP_RET_KILL_PROCESS;
-}
-
-/*
- * TmLinuxCheckSeccomp
- * 
- * Check if a syscall is allowed by seccomp policy.
- * Called before executing any syscall.
- */
-NTSTATUS
-NTAPI
-TmLinuxCheckSeccomp(
-    _In_ PEPROCESS Process,
-    _In_ ULONG SyscallNumber,
-    _Out_ PBOOLEAN Allowed,
-    _Out_ PULONG Action)
-{
-    PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Process->AbiProcessData;
-    
-    DPRINT1("TMABI LINUX: Checking seccomp for syscall %lu\n", SyscallNumber);
-    
-    if (LinuxData == NULL)
-    {
-        *Allowed = TRUE;
-        *Action = 0;  /* SECCOMP_RET_ALLOW */
-        return STATUS_SUCCESS;
-    }
-    
-    /* Check seccomp mode */
-    if (LinuxData->SeccompMode == 0)
-    {
-        /* No seccomp - allow all */
-        *Allowed = TRUE;
-        *Action = 0;
-        return STATUS_SUCCESS;
-    }
-    else if (LinuxData->SeccompMode == 1)
-    {
-        /* Strict mode - only allow specific syscalls */
-        switch (SyscallNumber)
-        {
-            case 0:   /* read */
-            case 1:   /* write */
-            case 60:  /* exit */
-            case 231: /* exit_group */
-            case 15:  /* rt_sigreturn */
-                *Allowed = TRUE;
-                *Action = 0;
-                break;
-                
-            default:
-                *Allowed = FALSE;
-                *Action = 1;  /* SECCOMP_RET_KILL_PROCESS */
-                DPRINT1("TMABI LINUX: Syscall %lu blocked by strict seccomp\n", SyscallNumber);
-                break;
-        }
-    }
-    else if (LinuxData->SeccompMode == 2)
-    {
-        /* Filter mode - evaluate BPF program */
-        if (LinuxData->SeccompFilter == NULL)
-        {
-            /* No filter - allow for safety */
-            *Allowed = TRUE;
-            *Action = 0;
-            return STATUS_SUCCESS;
-        }
-        
-        /* Get current trap frame for arguments */
-        PETHREAD CurrentThread = PsGetCurrentThread();
-        PKTRAP_FRAME Frame = TmLinuxTrapFrame(CurrentThread);
-        
-        ULONG64 Arg0 = Frame ? Frame->Rdi : 0;
-        ULONG64 Arg1 = Frame ? Frame->Rsi : 0;
-        ULONG64 Arg2 = Frame ? Frame->Rdx : 0;
-        ULONG64 Arg3 = Frame ? Frame->R10 : 0;
-        ULONG64 Arg4 = Frame ? Frame->R8 : 0;
-        ULONG64 Arg5 = Frame ? Frame->R9 : 0;
-        
-        /* Evaluate BPF program */
-        ULONG Result = TmLinuxEvaluateBpf(
-            (PSOCK_FILTER)LinuxData->SeccompFilter,
-            LinuxData->SeccompFilterLength,
-            SyscallNumber,
-            Arg0, Arg1, Arg2, Arg3, Arg4, Arg5
-        );
-        
-        *Action = Result;
-        
-        /* Determine if allowed based on result */
-        if (Result == SECCOMP_RET_ALLOW || Result == SECCOMP_RET_LOG)
-        {
-            *Allowed = TRUE;
-        }
-        else
-        {
-            *Allowed = FALSE;
-        }
-        
-        DPRINT1("TMABI LINUX: BPF filter returned 0x%lx for syscall %lu\n", Result, SyscallNumber);
-    }
-    else
-    {
-        /* Unknown mode - allow for safety */
-        *Allowed = TRUE;
-        *Action = 0;
-    }
-    
-    return STATUS_SUCCESS;
-}
+/* seccomp: tmabi_linux_seccomp.c */
