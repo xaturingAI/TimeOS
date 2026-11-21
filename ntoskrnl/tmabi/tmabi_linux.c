@@ -1370,6 +1370,7 @@ TmAbiLinuxProcessDestroy(
     TmLinuxMmRelease(LinuxData->Mm);
     TmLinuxSeccompRelease(LinuxData->SeccompFilter);
     TmLinuxShmDetachAll((ULONG)(ULONG_PTR)Process->UniqueProcessId);
+    TmLinuxSysvIpcExit((ULONG)(ULONG_PTR)Process->UniqueProcessId);   /* SEM_UNDO */
     ExFreePoolWithTag(LinuxData, 'nLmT');
 }
 
@@ -2071,6 +2072,42 @@ TmAbiLinuxSyscallDispatchOne(
 
         case 258:
             Frame->Rax = (ULONG_PTR)TmLinuxSysMkdirat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 64:   /* semget */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSemget((LONG)Frame->Rdi, (LONG)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 65:   /* semop */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSemtimedop((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx, NULL);
+            break;
+
+        case 220:  /* semtimedop */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSemtimedop((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                         (PVOID)Frame->R10);
+            break;
+
+        case 66:   /* semctl */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSemctl((LONG)Frame->Rdi, (LONG)Frame->Rsi, (LONG)Frame->Rdx,
+                                                     (ULONG_PTR)Frame->R10);
+            break;
+
+        case 68:   /* msgget */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMsgget((LONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
+        case 69:   /* msgsnd */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMsgsnd((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                     (ULONG)Frame->R10);
+            break;
+
+        case 70:   /* msgrcv */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMsgrcv((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (SIZE_T)Frame->Rdx,
+                                                     (LONG64)Frame->R10, (ULONG)Frame->R8);
+            break;
+
+        case 71:   /* msgctl */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMsgctl((LONG)Frame->Rdi, (LONG)Frame->Rsi, (PVOID)Frame->Rdx);
             break;
 
         case 29:   /* shmget */

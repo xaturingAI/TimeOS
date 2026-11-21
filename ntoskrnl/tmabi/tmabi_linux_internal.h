@@ -423,6 +423,17 @@ LONG_PTR TmLinuxSysShmctl(_In_ LONG Id, _In_ LONG Command, _In_opt_ PVOID UserBu
 VOID TmLinuxShmFork(_In_ ULONG ParentPid, _In_ ULONG ChildPid);
 VOID TmLinuxShmDetachAll(_In_ ULONG Pid);
 
+/* tmabi_linux_sysvipc.c: System V semaphores and message queues */
+VOID NTAPI TmLinuxSysvIpcInitialize(VOID);
+LONG_PTR TmLinuxSysSemget(_In_ LONG Key, _In_ LONG Count, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysSemtimedop(_In_ LONG Id, _In_ PVOID UserOps, _In_ ULONG Count, _In_opt_ PVOID UserTimeout);
+LONG_PTR TmLinuxSysSemctl(_In_ LONG Id, _In_ LONG Num, _In_ LONG Command, _In_ ULONG_PTR Argument);
+LONG_PTR TmLinuxSysMsgget(_In_ LONG Key, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysMsgsnd(_In_ LONG Id, _In_ PVOID UserMessage, _In_ SIZE_T Size, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysMsgrcv(_In_ LONG Id, _In_ PVOID UserMessage, _In_ SIZE_T Size, _In_ LONG64 Type, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysMsgctl(_In_ LONG Id, _In_ LONG Command, _In_opt_ PVOID UserBuffer);
+VOID TmLinuxSysvIpcExit(_In_ ULONG Pid);
+
 /* tmabi_linux_caps.c */
 LONG_PTR TmLinuxSysCapget(_In_ PVOID UserHeader, _In_opt_ PVOID UserData);
 LONG_PTR TmLinuxSysCapset(_In_ PVOID UserHeader, _In_ PVOID UserData);

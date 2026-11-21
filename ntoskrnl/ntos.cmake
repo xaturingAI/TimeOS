@@ -647,6 +647,7 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_caps.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_pidfd.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_shm.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_sysvipc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_tty.c)
     add_definitions(-DENABLE_TM_LINUX_ABI)
     if(ENABLE_TM_LINUX_VDSO)

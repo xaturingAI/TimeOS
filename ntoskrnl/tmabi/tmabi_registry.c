@@ -41,6 +41,9 @@ TmLinuxKlogInitialize(VOID);
 VOID
 NTAPI
 TmLinuxShmInitialize(VOID);
+VOID
+NTAPI
+TmLinuxSysvIpcInitialize(VOID);
 
 VOID
 NTAPI
@@ -415,6 +418,7 @@ TmAbiInitialize(VOID)
     TmLinuxSysctlInitialize();
     TmLinuxKlogInitialize();
     TmLinuxShmInitialize();
+    TmLinuxSysvIpcInitialize();
     Personality = TmAbiLinuxPersonality();
     if (Personality != NULL)
     {
