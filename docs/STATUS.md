@@ -1,6 +1,35 @@
 # TimeOS Status
 
-## Current status (2026-11-21, latest): System V semaphores and queues, disk devices, user credentials
+## Current status (2026-11-21, latest): terminal speed
+
+**Problem (owner report):** in a GNOME Boxes VM with 10 GB, the TimeOS
+terminal took seconds to show a typed letter or a backspace.
+
+**Done**
+- `tmterm` opens the kernel terminal device for overlapped I/O. Before, on
+  a synchronous handle the I/O manager ran one call at a time, so each key
+  (a write) queued behind the output thread's blocking read (up to 100 ms,
+  re-issued at once) and could lose that race many times in a row.
+- 35 kernel trace messages on everyday calls (`ioctl`, `rt_sigaction`,
+  `openat`, `close`, file create/unlink/rename, pipes, fork/exec/ELF
+  loading, `brk`, `arch_prctl`...) changed from `DPRINT1` to `DPRINT`, so
+  normal builds no longer send them over the serial port. A suite run
+  printed 220,000 log lines; now about 10,000.
+- Race found by the faster kernel: a zombie whose Linux data was already
+  freed answered `kill`/`pidfd_send_signal` with `-ESRCH`. Now the child
+  records decide (`TmLinuxIsZombie`), so it gets 0 until it is reaped, as
+  on Linux.
+
+**Results:** full suite PASS in **150 s of guest time (was about
+1,600 s)**. busybox 158/158 (static and dynamic), terminal 22/22, packages
+71/71, survey 155/161.
+
+**Still to do for speed**
+- `poll`/`select`/`epoll` wait in 10 ms sleep slices instead of on wait
+  queues (adds delay and CPU use while idle).
+- The ISO is a debug build. A release build would be faster again.
+
+## Earlier (2026-11-21): System V semaphores and queues, disk devices, user credentials
 
 **Done**
 - System V semaphores and message queues (`tmabi_linux_sysvipc.c`), so the
