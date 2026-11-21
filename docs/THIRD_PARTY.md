@@ -153,3 +153,15 @@ instructions a filter may use, action precedence, the path limit) follows the
 seccomp(2) manual page and `Documentation/userspace-api/seccomp_filter.rst`,
 and was checked with `tests/linux-abi/l22_seccomp.c` on Linux 7.3. No kernel
 source was copied.
+
+## Pseudo terminals, file system magics, device numbers (2026-11-20)
+
+Values only, from the Linux UAPI headers (GPL-2.0 WITH Linux-syscall-note):
+`asm-generic/ioctls.h` (`TIOCGPTN`, `TIOCSPTLCK`, `TIOCGPTLCK`, `TIOCGPTPEER`,
+`TIOCPKT`) for `tmabi_linux_tty.c`; `linux/magic.h` (`MSDOS_SUPER_MAGIC`,
+`NTFS_SB_MAGIC`, `EXFAT_SUPER_MAGIC`, `ISOFS_SUPER_MAGIC`, `UDF_SUPER_MAGIC`)
+for `tmfs_host.c`; the character device numbers of `devices.txt` (1:3, 1:5,
+1:8, 1:9, 5:0, 5:1, 5:2) for `tmfs_dev.c`. Behaviour from the pty(7),
+fifo(7), mknod(2), proc(5) and sethostname(2) manual pages, checked with
+`tests/linux-abi/l23_fifo.c` to `l26_pty.c` on Linux 7.3. No kernel source
+was copied.

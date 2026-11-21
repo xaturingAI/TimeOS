@@ -52,7 +52,8 @@ target. Fixed part 72 bytes, records padded to 8.
 
 Not saved: `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, `/Devices`, `/System`
 (made at every boot); generated files (`DevType != 0`); memfds; device nodes;
-extended attributes (step 2).
+extended attributes (step 2). Device nodes made by mknod are saved (with their
+number); the ones TMFS makes in `/dev` are not.
 
 ### Crash safety
 

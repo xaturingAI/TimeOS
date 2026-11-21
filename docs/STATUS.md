@@ -1,6 +1,100 @@
 # TimeOS Status
 
-## Current status (2026-11-20, latest): code audit of the Linux personality and TMFS; what is left for Linux packages
+## Current status (2026-11-20, latest): terminals (cmd -> bash, ptys), NT drives in Linux, the small missing calls, System V shared memory
+
+Owner requests: items 1-3 of the list (small calls, pseudo terminals, SysV
+shared memory); `cmd` opened by hand starts bash in the folder it was opened
+from; full terminal emulators with the Linux command set as a goal.
+Owner decisions: interactive cmd starts the terminal, scripts keep cmd.exe;
+NT drives appear Layout E style, `/Devices/Storage/<label>` with
+`/mnt/<letter>` links. Not committed yet (see the AGENTS.md question).
+
+Done:
+
+- **cmd -> bash**: `cmd.exe` with no arguments on a console runs tmterm
+  (`cmd /c`, `cmd /k`, batch files: classic cmd). tmterm starts the login
+  shell from `/etc/passwd` with `-l` in the Linux folder of its current
+  directory (`X:\a\b` -> `/mnt/x/a/b`), else `$HOME`.
+- **NT drives** (`tmfs_host.c`, `docs/design/host-drives.md`): read, write,
+  create, rename, delete on the drive, changes from Windows seen, statfs
+  type; links/modes/xattrs refused as vfat does. Files > 256 MB `-EFBIG`.
+- **Pseudo terminals** (`/dev/ptmx`, `/dev/pts/N`) for terminal emulators,
+  tmux, screen, ssh, script, expect; pts numbers reused as devpts does.
+- **syslog/dmesg**, **capget/capset**, **mlock family**, **execveat**,
+  **sendmmsg/recvmmsg**, **pidfd_open/send_signal/getfd + waitid P_PIDFD**,
+  **System V shared memory** (shmget/shmat/shmdt/shmctl).
+
+**Verified** (QEMU; each new test also passes unchanged on Linux 7.3):
+`l26_pty` 20/20, `l27_syslog`, `l28_caps_mlock` 15/15, `l29_exec_mmsg`
+15/15, `l30_pidfd` 17/17, `l31_shm` 25/25; `tests/hostfs/run.sh` PASS (23
+checks from Linux, the host reads back what Linux wrote; the terminal's
+shell is bash 5 in `/mnt/f`); `tests/persist/run.sh --alpine` PASS; full
+suite RESULT: PASS through l30 (busybox 158/158 static and dynamic, terminal
+22/22, packages 71/71, command survey **153/161**: `dmesg` works now).
+Final full suite with `l31` added: **RESULT: PASS**, l0-l18 and l21-l31 all pass,
+busybox 158/158 static and dynamic, terminal 22/22, packages 71/71, survey 153/161.
+
+Fixed on the way: the drive lookup trusted a directory query that ReactOS
+fastfat answers with the first entry when the name is missing (now: the
+full path for existence, the listing only for the real case); terminals
+took ever higher pts numbers (the suite's terminal test caught it).
+
+Left of the survey's 8 failures: `xz`/`unxz` (busybox), `fdisk -l`
+(`/proc/partitions` and `/dev/sdX` block devices), `su` to another user
+(users), `hostname -i`, `ip`, `ifconfig`, `ping` (netlink, interface ioctls,
+ICMP).
+
+Next: System V semaphores and message queues (same module); block devices
+and `/proc/partitions`; users step 1 (needs the owner's root reference
+run); networking step 4 (netlink); then the graphics path (evdev, DRM
+dumb buffers, Mesa llvmpipe, Weston, Xwayland).
+
+## Earlier (2026-11-20): FIFOs and mknod, /proc/sys and host names, a growing descriptor table
+
+Item 1 of the list below ("small kernel gaps"), first part. Not committed
+yet: `ntoskrnl/AGENTS.md` (memory-manager rules) says not to commit unless
+the owner asks, while the root AGENTS.md says to commit small and often;
+waiting for the owner to say which applies.
+
+Done:
+
+- **mknod/mknodat and named pipes** (`tmfs_pipe.c` `TmfsOpenFifo`,
+  `tmabi_linux_at.c`): FIFO opens wait for the other side as fifo(7) says,
+  `-ENXIO` for a non-blocking writer without reader, `O_RDWR` never waits,
+  POLLHUP rules as Linux, data dropped with the last opener. Pipes now count
+  readers and writers (an O_RDWR FIFO file is both). Device nodes keep their
+  number and reach the TimeOS driver for it (null, zero, random, tty,
+  console, ptmx) or give `-ENXIO`; the persistent store saves them. `open`
+  now returns its real error instead of `-ENOMEM` for every failure.
+- **/proc/sys** (`tmabi_linux_sysctl.c`): kernel names and limits, random
+  UUIDs, `fs/nr_open`, inotify limits; `kernel/hostname` and `domainname`
+  writable. **sethostname/setdomainname**; `uname` follows. Read-only
+  `/proc` and `/sys` files refuse write opens with `-EACCES` (they used to
+  accept writes).
+- **Descriptor table grows** (`tmfs_fd.c`): was 256 per process while
+  RLIMIT_NOFILE claimed 1024; now up to 65536, and `RLIMIT_NOFILE` is
+  enforced (EMFILE / EBADF / EINVAL as Linux). `select` takes 1024.
+
+**Verified** (QEMU): new tests, each passing unchanged on Linux 7.3:
+`l23_fifo.c` 33/33, `l24_sysctl.c` 17/17 (root branch on TimeOS),
+`l25_fds.c` 15/15. Full suite **RESULT: PASS**: l0-l18, l21-l25, busybox
+158/158 static and dynamic, terminal 22/22, packages 71/71, command survey
+**152/161** (was 150: `mkfifo` and `sysctl` work now). One earlier run had
+busybox `sleep-elapsed` measure 6 s for `sleep 2` once (passed in the same
+boot's dynamic run and in every other run): watched, not reproduced.
+`tests/persist/run.sh --alpine`: **RESULT: PASS** (17, 26, 21 checks; apk's
+package kept across two reboots; 348 data files, all named by the index).
+
+Left of the 9 survey failures: `xz`/`unxz` (busybox can only decompress),
+`dmesg` (syslog), `fdisk -l` (`/proc/partitions`), `su` to another user
+(users), `hostname -i`, `ip`, `ifconfig`, `ping` (netlink, interface ioctls,
+ICMP).
+
+Next (list below, item 1 continued): `syslog`/`dmesg`, `/proc/partitions`,
+`capget`/`capset`, `mlock*`, `sendmmsg`/`recvmmsg`, `execveat`, pidfd; then
+item 2, pseudo terminals.
+
+## Earlier (2026-11-20): code audit of the Linux personality and TMFS; what is left for Linux packages
 
 Owner request: look for bugs, unfinished code and TODOs, fix what needs it,
 then report every step left for Linux packages.
