@@ -1352,6 +1352,9 @@ TmLinuxSysPrctl(
                 return -TM_EINVAL;
             }
             return Data->NoNewPrivs ? 1 : 0;
+        case 7:     /* PR_GET_KEEPCAPS */
+        case 8:     /* PR_SET_KEEPCAPS */
+            return TmLinuxPrctlKeepCaps(Option, Arg2);
         default:
             DPRINT1("TMABI LINUX: prctl option %ld not supported: -EINVAL\n", Option);
             return -TM_EINVAL;

@@ -97,6 +97,8 @@ TmLinuxSysSetUtsName(
     return 0;
 }
 
+#define TM_PROC_PARTITIONS_MAX 8192
+
 /* ---------------------------------------------------------- /proc/sys */
 
 static
@@ -145,6 +147,26 @@ TmLinuxSysctlRefresh(
     PTMFS_INODE Inode = Dentry->Inode;
     CHAR Text[128];
     ULONG Length;
+
+    if (Inode != NULL && Inode->DevType == TM_PROC_FILE_PARTITIONS)
+    {
+        PCHAR Big = ExAllocatePoolWithTag(PagedPool, TM_PROC_PARTITIONS_MAX, 'pPmT');
+
+        if (Big != NULL)
+        {
+            Length = TmfsDiskPartitionsText(Big, TM_PROC_PARTITIONS_MAX);
+            ExAcquireFastMutex(&Inode->Lock);
+            if (Inode->Data != NULL && Inode->DataCapacity >= Length)
+            {
+                RtlCopyMemory(Inode->Data, Big, Length);
+                Inode->Size = Length;
+                Inode->DataSize = Length;
+            }
+            ExReleaseFastMutex(&Inode->Lock);
+            ExFreePoolWithTag(Big, 'pPmT');
+        }
+        return TRUE;
+    }
 
     if (Inode == NULL || (Inode->DevType != TM_PROC_FILE_HOSTNAME && Inode->DevType != TM_PROC_FILE_DOMAINNAME &&
                           Inode->DevType != TM_PROC_FILE_UUID))
@@ -290,6 +312,17 @@ TmLinuxSysctlAddLocked(
     ULONG Length;
 
     TmfsGeneratedWriteHook = TmSysctlWrittenClose;
+    {
+        /* /proc/partitions: made on every open from the disks found at boot */
+        PCHAR Zero = ExAllocatePoolWithTag(PagedPool, TM_PROC_PARTITIONS_MAX, 'pPmT');
+
+        if (Zero != NULL)
+        {
+            RtlZeroMemory(Zero, TM_PROC_PARTITIONS_MAX);
+            TmLinuxProcCreateFile(ProcDirectory, "partitions", Zero, TM_PROC_PARTITIONS_MAX, TM_PROC_FILE_PARTITIONS);
+            ExFreePoolWithTag(Zero, 'pPmT');
+        }
+    }
     if ((Sys = TmSysctlDirectory(ProcDirectory, "sys")) == NULL)
     {
         return;

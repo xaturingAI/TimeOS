@@ -174,7 +174,7 @@ TmLinuxSysPidfdSendSignal(
     }
     Info.Code = 0;      /* SI_USER */
     Info.Pid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
-    Info.Uid = 0;
+    Info.Uid = TmLinuxCurrentUid();
     Info.Status = 0;
     Info.Value = 0;
     Result = TmLinuxSendSignalInfo(Process, NULL, (ULONG)Signal, &Info);

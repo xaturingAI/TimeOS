@@ -404,6 +404,7 @@ VOID TmLinuxProcThread(_In_ PEPROCESS Process, _In_ ULONG Tid, _In_ BOOLEAN Add)
 #define TM_PROC_FILE_HOSTNAME ((TMFS_DEV_TYPE)0x7C)   /* /proc/sys/kernel/hostname */
 #define TM_PROC_FILE_DOMAINNAME ((TMFS_DEV_TYPE)0x7D) /* /proc/sys/kernel/domainname */
 #define TM_PROC_FILE_UUID ((TMFS_DEV_TYPE)0x7E)       /* /proc/sys/kernel/random/uuid */
+#define TM_PROC_FILE_PARTITIONS ((TMFS_DEV_TYPE)0x7F) /* /proc/partitions (tmfs_disk.c) */
 
 /* What uname reports (docs/LINUX_COMPAT.md: the pinned version is not decided yet) */
 #define TM_LINUX_UNAME_RELEASE  "6.1.0-timeos"
@@ -433,6 +434,31 @@ LONG_PTR TmLinuxSysMsgsnd(_In_ LONG Id, _In_ PVOID UserMessage, _In_ SIZE_T Size
 LONG_PTR TmLinuxSysMsgrcv(_In_ LONG Id, _In_ PVOID UserMessage, _In_ SIZE_T Size, _In_ LONG64 Type, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysMsgctl(_In_ LONG Id, _In_ LONG Command, _In_opt_ PVOID UserBuffer);
 VOID TmLinuxSysvIpcExit(_In_ ULONG Pid);
+
+/* tmabi_linux_fs.c: block device ioctls of /dev/sdX (tmfs_disk.c) */
+LONG_PTR TmLinuxDiskIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
+
+/* tmabi_linux_creds.c: credentials (docs/design/linux-users.md step 1) */
+LONG_PTR TmLinuxSysSetIds(_In_ ULONG Number, _In_ ULONG A, _In_ ULONG B, _In_ ULONG C);
+LONG_PTR TmLinuxSysGetId(_In_ ULONG Number);
+LONG_PTR TmLinuxSysGetresid(_In_ ULONG Number, _Out_ PULONG UserReal, _Out_ PULONG UserEffective,
+                            _Out_ PULONG UserSaved);
+LONG_PTR TmLinuxSysGetgroups(_In_ LONG Size, _Out_opt_ PULONG UserList);
+LONG_PTR TmLinuxSysSetgroups(_In_ LONG Size, _In_opt_ PULONG UserList);
+VOID TmLinuxGroupsReference(_In_opt_ PVOID Groups);
+VOID TmLinuxGroupsRelease(_In_opt_ PVOID Groups);
+BOOLEAN TmLinuxInGroup(_In_ PTM_LINUX_PROCESS_DATA Data, _In_ ULONG Gid);
+ULONG TmLinuxCurrentUid(VOID);
+LONG_PTR TmLinuxPrctlKeepCaps(_In_ LONG Option, _In_ ULONG64 Value);
+VOID TmLinuxCredsExec(_Inout_ PTM_LINUX_PROCESS_DATA New, _Inout_ PTM_LINUX_PROCESS_DATA Old);
+ULONG TmLinuxCredsStatus(_In_ PTM_LINUX_PROCESS_DATA Data, _Out_writes_(Size) PCHAR Text, _In_ ULONG Size);
+
+/* tmabi_linux_caps.c: the sets [0] effective, [1] permitted, [2] inheritable */
+#define TM_LINUX_CAP_LAST 40
+#define TM_LINUX_CAP_ALL ((1ULL << (TM_LINUX_CAP_LAST + 1)) - 1)
+VOID TmLinuxCapsGet(_In_opt_ PTM_LINUX_PROCESS_DATA Data, _Out_writes_(3) PULONG64 Sets);
+VOID TmLinuxCapsPut(_Inout_ PTM_LINUX_PROCESS_DATA Data, _In_reads_(3) const ULONG64 *Sets);
+BOOLEAN TmLinuxCapable(_In_ ULONG Capability);
 
 /* tmabi_linux_caps.c */
 LONG_PTR TmLinuxSysCapget(_In_ PVOID UserHeader, _In_opt_ PVOID UserData);
@@ -489,7 +515,6 @@ LONG_PTR TmLinuxSysMknodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode, 
 LONG_PTR
 TmLinuxSysSync(VOID);
 LONG_PTR TmLinuxSysFadvise(_In_ LONG Fd, _In_ LONG64 Offset, _In_ LONG64 Length, _In_ LONG Advice);
-LONG_PTR TmLinuxSysGetresid(_Out_ PULONG UserReal, _Out_ PULONG UserEffective, _Out_ PULONG UserSaved);
 BOOLEAN TmLinuxOpenFdPath(_In_ PCSTR Path, _In_ ULONG Flags, _Out_ PLONG_PTR Result);
 BOOLEAN TmLinuxFdOfPath(_In_ PCSTR Path, _Out_ PULONG Fd);
 BOOLEAN TmLinuxFdTarget(_In_ ULONG Fd, _Out_writes_(Size) PCHAR Target, _In_ ULONG Size);
@@ -556,9 +581,6 @@ LONG_PTR TmLinuxUtimensatTimes(_In_ LONG Dfd, _In_opt_ PCSTR UserPath, _In_reads
                                _In_ ULONG Flags);
 LONG_PTR TmLinuxSysPause(VOID);
 LONG_PTR TmLinuxSysPersonality(_In_ ULONG Persona);
-LONG_PTR TmLinuxSysSetIds(_In_ ULONG Number, _In_ ULONG A, _In_ ULONG B, _In_ ULONG C);
-LONG_PTR TmLinuxSysGetgroups(_In_ LONG Size, _Out_opt_ PULONG UserList);
-LONG_PTR TmLinuxSysSetgroups(_In_ LONG Size, _In_opt_ PULONG UserList);
 LONG_PTR TmLinuxSysPriority(_In_ LONG Which, _In_ LONG Who, _In_ LONG Nice, _In_ BOOLEAN Set);
 LONG_PTR TmLinuxSysSched(_In_ ULONG Number, _In_ LONG Pid, _In_ LONG Policy, _In_opt_ PVOID UserArgument);
 LONG_PTR TmLinuxSysSelect(_In_ LONG Nfds, _Inout_opt_ PVOID UserRead, _Inout_opt_ PVOID UserWrite,

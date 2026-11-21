@@ -862,6 +862,8 @@ TmInitStartServiceManager(VOID)
     StoreState = TmfsStoreLoad();
     /* NT drives as /Devices/Storage/<label>, /mnt/<letter> (tmfs_host.c) */
     TmfsHostScanDrives();
+    /* NT disks as /dev/sdX[N], /sys/block (tmfs_disk.c) */
+    TmfsDiskScan();
 
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\sbin", L"/usr/sbin");
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\bin", L"/usr/bin");

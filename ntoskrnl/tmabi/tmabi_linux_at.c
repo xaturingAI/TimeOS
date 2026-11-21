@@ -704,23 +704,6 @@ TmLinuxSysFadvise(
     return 0;
 }
 
-LONG_PTR
-TmLinuxSysGetresid(
-    _Out_ PULONG UserReal,
-    _Out_ PULONG UserEffective,
-    _Out_ PULONG UserSaved)
-{
-    ULONG Zero = 0;
-
-    if (TmLinuxCopyToUser(UserReal, &Zero, sizeof(Zero), 4) != 0 ||
-        TmLinuxCopyToUser(UserEffective, &Zero, sizeof(Zero), 4) != 0 ||
-        TmLinuxCopyToUser(UserSaved, &Zero, sizeof(Zero), 4) != 0)
-    {
-        return -TM_EFAULT;
-    }
-    return 0;
-}
-
 BOOLEAN
 TmLinuxFdOfPath(
     _In_ PCSTR Path,

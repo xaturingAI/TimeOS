@@ -600,6 +600,7 @@ if(ENABLE_TMFS)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_file.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dir.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_dev.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_disk.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_device.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_path.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_mount.c
@@ -648,6 +649,7 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_pidfd.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_shm.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_sysvipc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_creds.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_tty.c)
     add_definitions(-DENABLE_TM_LINUX_ABI)
     if(ENABLE_TM_LINUX_VDSO)

@@ -313,13 +313,19 @@ typedef struct _TM_LINUX_PROCESS_DATA {
     ULONG64 Rlimit[TM_LINUX_RLIMIT_COUNT][2];
     ULONG RlimitSet;
     /* Capabilities (tmabi_linux_caps.c): effective, permitted, inheritable;
-     * CapsSet FALSE: all (root). Not kept across execve. */
+     * CapsSet FALSE: all (root). Recomputed at execve (TmLinuxCredsExec). */
     ULONG64 Caps[3];
     BOOLEAN CapsSet;
     BOOLEAN MlockFuture;    /* mlockall(MCL_FUTURE): lock new mappings */
     LONG Nice;
     ULONG Personality;
-    ULONG GroupCount;
+    /* Credentials (tmabi_linux_creds.c): [0] real, [1] effective,
+     * [2] saved, [3] filesystem; supplementary groups (TM_LINUX_GROUPS,
+     * sorted, referenced, shared by fork); PR_SET_KEEPCAPS */
+    ULONG Uid[4];
+    ULONG Gid[4];
+    PVOID Groups;
+    BOOLEAN KeepCaps;
     ULONG64 ChildUserTime;
     ULONG64 ChildSystemTime;
     ULONG64 ChildMaxRssKb;

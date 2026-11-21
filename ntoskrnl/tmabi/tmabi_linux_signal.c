@@ -437,7 +437,7 @@ TmLinuxSenderInfo(
 {
     Info->Code = Code;
     Info->Pid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
-    Info->Uid = 0;      /* every Linux process runs as uid 0 for now */
+    Info->Uid = TmLinuxCurrentUid();    /* the sender's real uid */
     Info->Status = 0;
 }
 

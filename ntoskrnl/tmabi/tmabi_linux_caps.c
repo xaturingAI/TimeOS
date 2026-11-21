@@ -10,12 +10,12 @@
  * the UAPI header linux/capability.h (values only, docs/THIRD_PARTY.md);
  * checked by tests/linux-abi/l28_caps_mlock.c on Linux 7.3 and TimeOS.
  *
- * Capabilities: every process is root until users exist
- * (docs/design/linux-users.md), so a process starts with all capabilities
- * (0 to CAP_LAST_CAP = 40). capset may drop some; the sets are kept per
- * process, shared by fork, and after execve root has the full sets again,
- * as on Linux. Nothing checks them yet (no permission checks exist); that
- * comes with users.
+ * Capabilities: a process that is not from a Linux parent starts as root
+ * with all capabilities (0 to CAP_LAST_CAP = 40). capset may drop some;
+ * uid changes and execve change them as capabilities(7) says
+ * (tmabi_linux_creds.c). The set-id calls check CAP_SETUID and CAP_SETGID
+ * (TmLinuxCapable); file permission checks come with step 2 of
+ * docs/design/linux-users.md.
  *
  * mlock: the pages are locked in memory with NtLockVirtualMemory (the NT
  * memory manager keeps them resident). mlockall(MCL_FUTURE) locks every
@@ -46,9 +46,8 @@
 #define TM_MLOCK_ONFAULT 1
 
 /* The sets of a process: [0] effective, [1] permitted, [2] inheritable */
-static
 VOID
-TmCapsOf(
+TmLinuxCapsGet(
     _In_opt_ PTM_LINUX_PROCESS_DATA Data,
     _Out_writes_(3) PULONG64 Sets)
 {
@@ -61,6 +60,28 @@ TmCapsOf(
     }
     Sets[0] = Sets[1] = TM_CAP_ALL;
     Sets[2] = 0;
+}
+
+VOID
+TmLinuxCapsPut(
+    _Inout_ PTM_LINUX_PROCESS_DATA Data,
+    _In_reads_(3) const ULONG64 *Sets)
+{
+    Data->Caps[0] = Sets[0];
+    Data->Caps[1] = Sets[1];
+    Data->Caps[2] = Sets[2];
+    Data->CapsSet = TRUE;
+}
+
+/* Has the current process Capability in its effective set? */
+BOOLEAN
+TmLinuxCapable(
+    _In_ ULONG Capability)
+{
+    ULONG64 Sets[3];
+
+    TmLinuxCapsGet(PsGetCurrentProcess()->AbiProcessData, Sets);
+    return (Capability <= TM_LINUX_CAP_LAST) && ((Sets[0] >> Capability) & 1) != 0;
 }
 
 /* The header's version: data words for it, or -EINVAL with the preferred
@@ -130,13 +151,13 @@ TmLinuxSysCapget(
             return -TM_ESRCH;
         }
         TmLinuxSignalLockProcessData();
-        TmCapsOf(Process->AbiProcessData, Sets);
+        TmLinuxCapsGet(Process->AbiProcessData, Sets);
         TmLinuxSignalUnlockProcessData();
         ObDereferenceObject(Process);
     }
     else
     {
-        TmCapsOf(PsGetCurrentProcess()->AbiProcessData, Sets);
+        TmLinuxCapsGet(PsGetCurrentProcess()->AbiProcessData, Sets);
     }
     /* struct __user_cap_data_struct { effective, permitted, inheritable } x Words */
     for (i = 0; i < Words; i++)
@@ -177,7 +198,7 @@ TmLinuxSysCapset(
         New[1] |= (ULONG64)Data[i * 3 + 1] << (32 * i);
         New[2] |= (ULONG64)Data[i * 3 + 2] << (32 * i);
     }
-    TmCapsOf(Self, Old);
+    TmLinuxCapsGet(Self, Old);
     /* Permitted can only shrink; effective within the new permitted;
      * inheritable within old inheritable | permitted (capset(2), with
      * CAP_SETPCAP held: within the bounding set, which is everything) */

@@ -41,7 +41,8 @@ typedef enum _TMFS_DEV_TYPE {
     TMFS_DEV_PTS = 5,       /* PTY slave */
     TMFS_DEV_TMINIT = 6,    /* /dev/tminit: TimeOS init control (tmabi_init.c) */
     TMFS_DEV_DYNLINK = 7,
-    TMFS_DEV_NODRIVER = 8   /* made by mknod for a device number with no driver: open gives -ENXIO */
+    TMFS_DEV_NODRIVER = 8,  /* made by mknod for a device number with no driver: open gives -ENXIO */
+    TMFS_DEV_DISK = 9       /* /dev/sdX[N]: an NT disk or partition (tmfs_disk.c) */
 } TMFS_DEV_TYPE;
 
 #define TMFS_DEV_GENERATED  0x80
@@ -497,6 +498,17 @@ VOID TmfsCleanup(VOID);
 
 /* Superblock operations */
 PTMFS_SUPERBLOCK TmfsGetSuperblock(VOID);
+
+/* tmfs_disk.c: NT disks as /dev/sdX[N] block devices */
+VOID TmfsDiskScan(VOID);
+ULONG64 TmfsDiskSize(_In_ PTMFS_INODE Inode);
+ULONG TmfsDiskSectorSize(_In_ PTMFS_INODE Inode);
+BOOLEAN TmfsDiskGeometry(_In_ PTMFS_INODE Inode, _Out_ PULONG Heads, _Out_ PULONG Sectors, _Out_ PULONG Cylinders,
+                         _Out_ PULONG64 StartSector);
+NTSTATUS TmfsDiskOpenCheck(_In_ PTMFS_INODE Inode, _In_ ULONG Flags);
+NTSTATUS TmfsDiskRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID Buffer, _In_ ULONG Length,
+                      _Out_ PULONG Done);
+ULONG TmfsDiskPartitionsText(_Out_writes_(Size) PCHAR Text, _In_ ULONG Size);
 
 /* Inode operations */
 PTMFS_INODE TmfsCreateInode(

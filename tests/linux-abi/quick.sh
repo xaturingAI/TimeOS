@@ -32,12 +32,25 @@ rm -f "$OUT/disk/"* "$OUT/serial.log"
 } > "$OUT/disk/launcher.cmd"
 mkisofs -quiet -J -R -V TMTEST -o "$OUT/quick.iso" "$OUT/disk"
 KVM=()
+MONPORT=$((47000 + RANDOM % 1000))
 if [ -w /dev/kvm ]; then KVM=(-enable-kvm -cpu host); fi
 qemu-system-x86_64 -m 2048 -smp 2 "${KVM[@]}" \
     -drive "file=$ISO,media=cdrom,if=ide,index=1" \
     -drive "file=$OUT/quick.iso,media=cdrom,if=ide,index=3" \
-    -boot d -display none -serial "file:$OUT/serial.log" -no-reboot &
+    ${QUICK_DISK:+-drive "file=$QUICK_DISK,format=raw,if=ide,index=0,snapshot=on"} \
+    -boot d -display none -serial "file:$OUT/serial.log" -no-reboot \
+    ${QUICK_DISK:+-monitor "tcp:127.0.0.1:$MONPORT,server,nowait"} &
 QPID=$!
+if [ -n "${QUICK_DISK:-}" ]; then
+    # With a hard disk the boot CD asks for a key before booting from CD
+    sleep 1
+    python3 - "$MONPORT" <<'PY' || true
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+for i in range(12):
+    s.sendall(b"sendkey ret\n"); time.sleep(0.5)
+PY
+fi
 trap 'kill $QPID 2>/dev/null || true' EXIT
 end=$((SECONDS + TIMEOUT))
 until grep -aq 'TMTEST_DONE\|Fatal System Error\|Entered debugger' "$OUT/serial.log" 2>/dev/null; do

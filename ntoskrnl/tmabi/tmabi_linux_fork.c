@@ -382,6 +382,7 @@ TmLinuxSysFork(
     /* 2. Linux state: a copy, with its own descriptor table and no children */
     RtlCopyMemory(ChildData, ParentData, sizeof(*ChildData));
     TmLinuxSeccompReference(ChildData->SeccompFilter);   /* the child shares the parent's filters */
+    TmLinuxGroupsReference(ChildData->Groups);
     ChildData->FdTable = NULL;
     ChildData->RealTimer = NULL;
     ChildData->ParentDeathSignal = 0;
@@ -720,6 +721,9 @@ TmLinuxNoteProcessExit(
 
     InitializeListHead(&Orphans);
 
+    /* SEM_UNDO adjustments are applied before a waiting parent can see
+     * the exit (they were undone when wait returns, as on Linux) */
+    TmLinuxSysvIpcExit((ULONG)(ULONG_PTR)Process->UniqueProcessId);
     TmLinuxSignalMarkEnded(Process, FALSE);
 
     ExAcquireFastMutex(&TmLinuxChildLock);
@@ -756,7 +760,7 @@ TmLinuxNoteProcessExit(
         TM_LINUX_SIGINFO Info;
 
         Info.Pid = (ULONG)(ULONG_PTR)Process->UniqueProcessId;
-        Info.Uid = 0;
+        Info.Uid = (Process == PsGetCurrentProcess()) ? TmLinuxCurrentUid() : 0;
         if ((WaitStatus & 0x7F) == 0)
         {
             Info.Code = TM_CLD_EXITED;

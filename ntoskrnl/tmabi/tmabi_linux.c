@@ -734,7 +734,7 @@ TmAbiLinuxLoadImage(
             LinuxData->RlimitSet = OldData->RlimitSet;
             LinuxData->Nice = OldData->Nice;
             LinuxData->Personality = OldData->Personality;
-            LinuxData->GroupCount = OldData->GroupCount;
+            TmLinuxCredsExec(LinuxData, OldData);
             LinuxData->ChildUserTime = OldData->ChildUserTime;
             LinuxData->ChildSystemTime = OldData->ChildSystemTime;
             LinuxData->ChildMaxRssKb = OldData->ChildMaxRssKb;
@@ -1369,6 +1369,7 @@ TmAbiLinuxProcessDestroy(
     TmLinuxMountRelease(LinuxData);
     TmLinuxMmRelease(LinuxData->Mm);
     TmLinuxSeccompRelease(LinuxData->SeccompFilter);
+    TmLinuxGroupsRelease(LinuxData->Groups);
     TmLinuxShmDetachAll((ULONG)(ULONG_PTR)Process->UniqueProcessId);
     TmLinuxSysvIpcExit((ULONG)(ULONG_PTR)Process->UniqueProcessId);   /* SEM_UNDO */
     ExFreePoolWithTag(LinuxData, 'nLmT');
@@ -1683,6 +1684,12 @@ TmAbiLinuxSyscallDispatchOne(
             if (file == NULL)
             {
                 Frame->Rax = (ULONG_PTR)-9;   /* -EBADF */
+                break;
+            }
+            if (file->Inode != NULL && file->Inode->FileType == TMFS_FILE_BLOCKDEV &&
+                file->Inode->DevType == TMFS_DEV_DISK)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxDiskIoctl(file, request, argp);
                 break;
             }
             if (file->Inode == NULL || file->Inode->FileType != TMFS_FILE_CHARDEV ||
@@ -2223,7 +2230,8 @@ TmAbiLinuxSyscallDispatchOne(
 
         case 118:
         case 120:
-            Frame->Rax = (ULONG_PTR)TmLinuxSysGetresid((PULONG)Frame->Rdi, (PULONG)Frame->Rsi, (PULONG)Frame->Rdx);
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetresid(SyscallNum, (PULONG)Frame->Rdi, (PULONG)Frame->Rsi,
+                                                       (PULONG)Frame->Rdx);
             break;
 
         case 222:
@@ -2487,7 +2495,7 @@ TmAbiLinuxSyscallDispatchOne(
         case 107:  /* sys_geteuid */
         case 108:  /* sys_getegid */
         {
-            Frame->Rax = 0;  /* root */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysGetId(SyscallNum);
             break;
         }
         

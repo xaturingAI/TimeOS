@@ -2980,3 +2980,70 @@ TmLinuxSysVmsplice(
     }
     return (LONG_PTR)Total;
 }
+
+/*
+ * ioctls of a disk block device (/dev/sdX): sizes and geometry, values from
+ * the UAPI linux/fs.h and linux/hdreg.h (docs/THIRD_PARTY.md). Re-reading
+ * the partition table (BLKRRPART) is -EBUSY: NT has the disk in use.
+ */
+LONG_PTR
+TmLinuxDiskIoctl(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Request,
+    _In_ PVOID Argument)
+{
+    ULONG64 Size = TmfsDiskSize(File->Inode);
+    LONG Int;
+
+    switch (Request)
+    {
+        case 0x80081272:    /* BLKGETSIZE64 */
+            return TmLinuxCopyToUser(Argument, &Size, sizeof(Size), 8);
+        case 0x1260:        /* BLKGETSIZE: 512-byte sectors */
+            Size /= 512;
+            return TmLinuxCopyToUser(Argument, &Size, sizeof(Size), 8);
+        case 0x1268:        /* BLKSSZGET */
+        case 0x127B:        /* BLKPBSZGET */
+        case 0x1278:        /* BLKIOMIN */
+            Int = (LONG)TmfsDiskSectorSize(File->Inode);
+            return TmLinuxCopyToUser(Argument, &Int, sizeof(Int), 4);
+        case 0x80081270:    /* BLKBSZGET */
+            Int = 4096;
+            return TmLinuxCopyToUser(Argument, &Int, sizeof(Int), 4);
+        case 0x1279:        /* BLKIOOPT */
+        case 0x127A:        /* BLKALIGNOFF */
+            Int = 0;
+            return TmLinuxCopyToUser(Argument, &Int, sizeof(Int), 4);
+        case 0x125E:        /* BLKROGET */
+            Int = 1;
+            return TmLinuxCopyToUser(Argument, &Int, sizeof(Int), 4);
+        case 0x125F:        /* BLKRRPART */
+            return -16;
+        case 0x0301:        /* HDIO_GETGEO: struct hd_geometry */
+        {
+            UCHAR Geo[16];
+            ULONG Heads, Sectors, Cylinders;
+            ULONG64 Start;
+            USHORT Cyl;
+
+            if (!TmfsDiskGeometry(File->Inode, &Heads, &Sectors, &Cylinders, &Start))
+            {
+                return -6;
+            }
+            /* The cylinders of a disk this size in the given heads/sectors */
+            if (Cylinders == 0 && Heads != 0 && Sectors != 0)
+            {
+                Cylinders = (ULONG)min(Size / 512 / (Heads * Sectors), 0xFFFFULL);
+            }
+            Cyl = (USHORT)min(Cylinders, 0xFFFFUL);
+            RtlZeroMemory(Geo, sizeof(Geo));
+            Geo[0] = (UCHAR)Heads;
+            Geo[1] = (UCHAR)Sectors;
+            RtlCopyMemory(Geo + 2, &Cyl, 2);
+            RtlCopyMemory(Geo + 8, &Start, 8);
+            return TmLinuxCopyToUser(Argument, Geo, sizeof(Geo), 8);
+        }
+        default:
+            return -25;     /* -ENOTTY */
+    }
+}

@@ -548,8 +548,19 @@ static void process_test(void)
     check("setuid to self", r == 0, r);
     r = sc(SYS_setresuid, -1, -1, -1, 0);
     check("setresuid unchanged", r == 0, r);
-    r = sc(SYS_setuid, 12345, 0, 0, 0);
-    check("setuid to another user refused", uid() == 0 ? r == -EPERM || r == 0 : r == -EPERM, r);
+    {
+        /* In a child: as root it succeeds and the rest would run unprivileged */
+        i64 pid = sc(SYS_fork, 0, 0, 0, 0);
+        int st = -1;
+
+        if (pid == 0)
+        {
+            r = sc(SYS_setuid, 12345, 0, 0, 0);
+            sc(SYS_exit_group, (uid() == 12345 ? r == 0 : r == -EPERM) ? 0 : 1, 0, 0, 0);
+        }
+        sc(SYS_wait4, pid, (i64)&st, 0, 0);
+        check("setuid to another user (root: done; others: EPERM)", st == 0, st);
+    }
     r = sc(SYS_getgroups, 0, 0, 0, 0);
     check("getgroups count", r >= 0, r);
     r = sc(SYS_setgroups, 0, 0, 0, 0);

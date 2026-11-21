@@ -55,6 +55,7 @@ typedef struct _TM_PROC_SNAPSHOT
     CHAR Comm[16];
     CHAR State;
     ULONG64 UserTicks, KernelTicks, StartTicks, VirtualSize, ResidentPages;
+    CHAR Creds[256];    /* the Uid, Gid and Groups lines of status */
 } TM_PROC_SNAPSHOT;
 
 static
@@ -113,6 +114,7 @@ TmLinuxProcSnapshot(
     Snapshot->ParentPid = (ULONG)(ULONG_PTR)Data->ParentProcessId;
     Snapshot->Group = (ULONG)(ULONG_PTR)Data->ProcessGroupId;
     Snapshot->Session = (ULONG)(ULONG_PTR)Data->SessionId;
+    TmLinuxCredsStatus(Data, Snapshot->Creds, sizeof(Snapshot->Creds));
     if (Data->Comm[0] != '\0')
     {
         RtlCopyMemory(Snapshot->Comm, Data->Comm, sizeof(Snapshot->Comm));
@@ -187,14 +189,13 @@ TmLinuxProcFormat(
                            "Tgid:\t%lu\n"
                            "Pid:\t%lu\n"
                            "PPid:\t%lu\n"
-                           "Uid:\t0\t0\t0\t0\n"
-                           "Gid:\t0\t0\t0\t0\n"
+                           "%s"
                            "VmSize:\t%I64u kB\n"
                            "VmRSS:\t%I64u kB\n"
                            "Threads:\t%lu\n",
                            s->Comm, s->State,
                            s->State == 'R' ? "running" : s->State == 'T' ? "stopped" : "sleeping",
-                           s->Pid, s->Tid, s->ParentPid,
+                           s->Pid, s->Tid, s->ParentPid, s->Creds,
                            s->VirtualSize / 1024, s->ResidentPages * (PAGE_SIZE / 1024),
                            s->Threads);
     }

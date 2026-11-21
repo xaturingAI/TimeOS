@@ -74,6 +74,16 @@ TmfsOpenFile(
     {
         return STATUS_NO_SUCH_DEVICE;
     }
+    /* A disk (/dev/sdX): read-only for now (tmfs_disk.c) */
+    if (Dentry->Inode->FileType == TMFS_FILE_BLOCKDEV && Dentry->Inode->DevType == TMFS_DEV_DISK)
+    {
+        NTSTATUS Status = TmfsDiskOpenCheck(Dentry->Inode, Flags);
+
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
     
     /* Check if it's a regular file or device */
     if (Dentry->Inode->FileType != TMFS_FILE_REGULAR &&
@@ -279,6 +289,12 @@ TmfsReadFile(
     *BytesRead = 0;
     
     /* Check if it's a device file */
+    if (File->Inode->FileType == TMFS_FILE_BLOCKDEV && File->Inode->DevType == TMFS_DEV_DISK)
+    {
+        NTSTATUS Status = TmfsDiskRead(File, Buffer, Length, BytesRead);
+
+        return (Status == STATUS_END_OF_FILE) ? STATUS_SUCCESS : Status;
+    }
     if (File->Inode->FileType == TMFS_FILE_CHARDEV ||
         File->Inode->FileType == TMFS_FILE_BLOCKDEV)
     {
@@ -602,7 +618,8 @@ TmfsSeekFile(
             break;
             
         case 2:  /* SEEK_END */
-            NewPos = (LONG64)File->Inode->Size + Offset;
+            NewPos = (LONG64)((File->Inode->FileType == TMFS_FILE_BLOCKDEV && File->Inode->DevType == TMFS_DEV_DISK) ?
+                              TmfsDiskSize(File->Inode) : File->Inode->Size) + Offset;
             break;
             
         default:
