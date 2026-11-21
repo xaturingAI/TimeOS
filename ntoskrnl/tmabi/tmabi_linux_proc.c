@@ -345,7 +345,7 @@ TmLinuxProcRefresh(
         TmLinuxInetRefreshEtc(Dentry);
         return;
     }
-    if (TmLinuxProcSysRefresh(Dentry) || TmLinuxSysctlRefresh(Dentry))
+    if (TmLinuxUeventRefresh(Dentry) || TmLinuxProcSysRefresh(Dentry) || TmLinuxSysctlRefresh(Dentry))
     {
         return;
     }

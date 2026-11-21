@@ -46,6 +46,11 @@ typedef enum _TMFS_DEV_TYPE {
 } TMFS_DEV_TYPE;
 
 #define TMFS_DEV_GENERATED  0x80
+/* Regular files of /sys (tmfs_sysfs.c): a device's uevent file (writes
+ * are events, TmfsUeventWriteHook) and /sys/kernel/uevent_seqnum
+ * (rewritten on open through TmfsOpenRefreshHook) */
+#define TMFS_DEV_SYS_UEVENT ((TMFS_DEV_TYPE)0x6F)
+#define TMFS_DEV_SYS_SEQNUM ((TMFS_DEV_TYPE)0x6E)
 
 /* PTY (Pseudo-Terminal) structures */
 
@@ -508,6 +513,17 @@ BOOLEAN TmfsDiskGeometry(_In_ PTMFS_INODE Inode, _Out_ PULONG Heads, _Out_ PULON
 NTSTATUS TmfsDiskOpenCheck(_In_ PTMFS_INODE Inode, _In_ ULONG Flags);
 NTSTATUS TmfsDiskRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID Buffer, _In_ ULONG Length,
                       _Out_ PULONG Done);
+typedef NTSTATUS (NTAPI *PTMFS_ATTR_WRITE_HOOK)(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID Buffer,
+                                               _In_ ULONG Length, _Out_ PULONG Written);
+extern PTMFS_ATTR_WRITE_HOOK TmfsUeventWriteHook;
+PTMFS_DENTRY TmfsSysDirectory(_In_ PTMFS_DENTRY Parent, _In_ PCSTR Name);
+PTMFS_DENTRY TmfsSysPath(_In_ PCSTR Path);
+VOID TmfsSysTextFile(_In_ PTMFS_DENTRY Directory, _In_ PCSTR Name, _In_ PCSTR Text, _In_ ULONG Mode,
+                     _In_ TMFS_DEV_TYPE Kind);
+VOID TmfsSysLink(_In_ PTMFS_DENTRY Directory, _In_ PCSTR Name, _In_ PCSTR Target);
+PTMFS_DENTRY TmfsSysDevice(_In_ PCSTR DevPath, _In_ PCSTR Subsystem, _In_ ULONG Major, _In_ ULONG Minor,
+                           _In_ BOOLEAN Block, _In_ PCSTR Uevent);
+VOID TmfsSysScan(VOID);
 ULONG TmfsDiskPartitionsText(_Out_writes_(Size) PCHAR Text, _In_ ULONG Size);
 
 /* Inode operations */

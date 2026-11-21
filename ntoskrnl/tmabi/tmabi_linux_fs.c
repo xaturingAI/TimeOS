@@ -1798,6 +1798,12 @@ TmLinuxSysReadvWritev(
         ExFreePoolWithTag(Iov, 'vLmT');
         return TmLinuxInetReadvWritev(File, UserIov, (ULONG)IovCount, IsWrite);
     }
+    if (File->SpecialType == TM_SPECIAL_NETLINK)
+    {
+        Result = TmLinuxNetlinkReadvWritev(File, Iov, (ULONG)IovCount, IsWrite);
+        ExFreePoolWithTag(Iov, 'vLmT');
+        return Result;
+    }
     if (File->SpecialType == TM_SPECIAL_UNIX)
     {
         Result = TmLinuxUnixReadvWritev(File, Iov, (ULONG)IovCount, IsWrite);

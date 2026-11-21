@@ -346,88 +346,17 @@ TmfsDiskPartitionsText(
     return min(Used, Size);
 }
 
-/* A file with Text in Directory (made once at boot, contents fixed) */
-static
-VOID
-TmfsDiskTextFile(
-    _In_ PTMFS_DENTRY Directory,
-    _In_ PCSTR Name,
-    _In_ PCSTR Text)
-{
-    PTMFS_DENTRY Dentry;
-    PTMFS_FILE File;
-    ULONG Written;
-
-    if (NT_SUCCESS(TmfsCreateFile(Directory, (PCHAR)Name, (ULONG)strlen(Name), 0444, &Dentry)))
-    {
-        if (NT_SUCCESS(TmfsOpenFile(Dentry, 1, &File)))
-        {
-            TmfsWriteFile(File, (PVOID)Text, (ULONG)strlen(Text), &Written);
-            TmfsCloseFile(File);
-        }
-        TmfsDereferenceDentry(Dentry);
-    }
-}
-
-static
-PTMFS_DENTRY
-TmfsDiskDirectory(
-    _In_ PTMFS_DENTRY Parent,
-    _In_ PCSTR Name)
-{
-    PTMFS_DENTRY Dentry = TmfsLookupCachedDentry(Parent, (PCHAR)Name, (ULONG)strlen(Name));
-
-    if (Dentry == NULL && !NT_SUCCESS(TmfsCreateDirectory(Parent, (PCHAR)Name, (ULONG)strlen(Name), 0755, &Dentry)))
-    {
-        return NULL;
-    }
-    return Dentry;
-}
-
-static
-VOID
-TmfsDiskLink(
-    _In_ PTMFS_DENTRY Directory,
-    _In_ PCSTR Name,
-    _In_ PCSTR Target)
-{
-    PTMFS_INODE Inode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_SYMLINK, 0777);
-    PTMFS_DENTRY Dentry;
-    SIZE_T Length = strlen(Target);
-
-    if (Inode == NULL)
-    {
-        return;
-    }
-    Inode->Data = ExAllocatePoolWithTag(NonPagedPool, Length + 1, 'DfmT');
-    if (Inode->Data != NULL)
-    {
-        RtlCopyMemory(Inode->Data, Target, Length + 1);
-        Inode->Size = (ULONG)Length;
-        Dentry = TmfsCreateDentry((PCHAR)Name, (ULONG)strlen(Name), Inode, Directory);
-        if (Dentry != NULL && !NT_SUCCESS(TmfsAddDentry(Directory, Dentry)))
-        {
-            TmfsDestroyDentry(Dentry);
-            Dentry = NULL;
-        }
-        if (Dentry != NULL)
-        {
-            TmfsDereferenceDentry(Dentry);
-        }
-    }
-    TmfsDereferenceInode(Inode);
-}
-
 /*
- * At boot: find the disks, make /dev/sdX[N] and /sys/block, /sys/dev/block,
- * /sys/class/block. /proc/partitions is made by the Linux personality from
- * TmfsDiskPartitionsText.
+ * At boot: find the disks, make /dev/sdX[N] and their /sys devices
+ * (/sys/devices/virtual/block/sdX[/sdXN], linked from /sys/block,
+ * /sys/class/block and /sys/dev/block; tmfs_sysfs.c). /proc/partitions is
+ * made by the Linux personality from TmfsDiskPartitionsText.
  */
 VOID
 TmfsDiskScan(VOID)
 {
     PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
-    PTMFS_DENTRY Root, Dev, Sys, Block = NULL, SysDev = NULL, DevBlock = NULL, Class = NULL, ClassBlock = NULL;
+    PTMFS_DENTRY Root, Dev, Block;
     ULONG Disk, i;
 
     if (Superblock == NULL || (Root = Superblock->Root) == NULL)
@@ -435,58 +364,48 @@ TmfsDiskScan(VOID)
         return;
     }
     Dev = TmfsLookupCachedDentry(Root, "dev", 3);
-    Sys = TmfsLookupCachedDentry(Root, "sys", 3);
-    if (Sys != NULL)
-    {
-        Block = TmfsDiskDirectory(Sys, "block");
-        SysDev = TmfsDiskDirectory(Sys, "dev");
-        DevBlock = (SysDev != NULL) ? TmfsDiskDirectory(SysDev, "block") : NULL;
-        Class = TmfsDiskDirectory(Sys, "class");
-        ClassBlock = (Class != NULL) ? TmfsDiskDirectory(Class, "block") : NULL;
-    }
+    Block = TmfsSysPath("block");
     for (Disk = 0; Disk < TMFS_DISK_MAX; Disk++)
     {
         PTMFS_DENTRY DiskDir = NULL;
-        CHAR DiskName[16];
+        CHAR DiskName[16], DiskPath[64], Text[96];
 
         if (!TmfsDiskProbe(Disk, &TmfsDisks[Disk]))
         {
             continue;
         }
         TmfsDiskName(Disk, 0, DiskName);
-        if (Block != NULL)
+        _snprintf(DiskPath, sizeof(DiskPath), "devices/virtual/block/%s", DiskName);
+        _snprintf(Text, sizeof(Text), "MAJOR=8\nMINOR=%lu\nDEVNAME=%s\nDEVTYPE=disk\n", Disk * 16, DiskName);
+        DiskDir = TmfsSysDevice(DiskPath, "block", 8, Disk * 16, TRUE, Text);
+        if (DiskDir != NULL)
         {
-            CHAR Text[48];
+            PTMFS_DENTRY Queue = TmfsSysDirectory(DiskDir, "queue");
 
-            DiskDir = TmfsDiskDirectory(Block, DiskName);
-            if (DiskDir != NULL)
+            _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[0].Length / 512);
+            TmfsSysTextFile(DiskDir, "size", Text, 0444, 0);
+            TmfsSysTextFile(DiskDir, "ro", "1\n", 0444, 0);
+            TmfsSysTextFile(DiskDir, "removable", "0\n", 0444, 0);
+            if (Queue != NULL)
             {
-                _snprintf(Text, sizeof(Text), "8:%lu\n", Disk * 16);
-                TmfsDiskTextFile(DiskDir, "dev", Text);
-                _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[0].Length / 512);
-                TmfsDiskTextFile(DiskDir, "size", Text);
-                TmfsDiskTextFile(DiskDir, "ro", "1\n");
-                TmfsDiskTextFile(DiskDir, "removable", "0\n");
-                {
-                    PTMFS_DENTRY Queue = TmfsDiskDirectory(DiskDir, "queue");
-
-                    if (Queue != NULL)
-                    {
-                        _snprintf(Text, sizeof(Text), "%lu\n", TmfsDisks[Disk].SectorSize);
-                        TmfsDiskTextFile(Queue, "logical_block_size", Text);
-                        TmfsDiskTextFile(Queue, "physical_block_size", Text);
-                        TmfsDiskTextFile(Queue, "rotational", "0\n");
-                        TmfsDereferenceDentry(Queue);
-                    }
-                }
+                _snprintf(Text, sizeof(Text), "%lu\n", TmfsDisks[Disk].SectorSize);
+                TmfsSysTextFile(Queue, "logical_block_size", Text, 0444, 0);
+                TmfsSysTextFile(Queue, "physical_block_size", Text, 0444, 0);
+                TmfsSysTextFile(Queue, "rotational", "0\n", 0444, 0);
+                TmfsDereferenceDentry(Queue);
+            }
+            if (Block != NULL)
+            {
+                _snprintf(Text, sizeof(Text), "../%s", DiskPath);
+                TmfsSysLink(Block, DiskName, Text);
             }
         }
         for (i = 0; i < TmfsDisks[Disk].PartCount; i++)
         {
             ULONG Number = TmfsDisks[Disk].Parts[i].Number;
             ULONG Minor = Disk * 16 + Number;
-            CHAR Name[16], Text[64];
-            PTMFS_DENTRY Node;
+            CHAR Name[16], Path[96];
+            PTMFS_DENTRY Node, PartDir;
 
             TmfsDiskName(Disk, Number, Name);
             /* /dev/sdXN: block device 8:minor, 0660 root:disk as udev makes it */
@@ -498,43 +417,24 @@ TmfsDiskScan(VOID)
                 Node->Inode->Gid = 6;   /* disk */
                 TmfsDereferenceDentry(Node);
             }
-            if (Number != 0 && DiskDir != NULL)
+            if (Number == 0)
             {
-                PTMFS_DENTRY PartDir = TmfsDiskDirectory(DiskDir, Name);
-
-                if (PartDir != NULL)
-                {
-                    _snprintf(Text, sizeof(Text), "8:%lu\n", Minor);
-                    TmfsDiskTextFile(PartDir, "dev", Text);
-                    _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[i].Length / 512);
-                    TmfsDiskTextFile(PartDir, "size", Text);
-                    _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[i].Start / 512);
-                    TmfsDiskTextFile(PartDir, "start", Text);
-                    _snprintf(Text, sizeof(Text), "%lu\n", Number);
-                    TmfsDiskTextFile(PartDir, "partition", Text);
-                    TmfsDiskTextFile(PartDir, "ro", "1\n");
-                    TmfsDereferenceDentry(PartDir);
-                }
+                continue;
             }
-            /* /sys/dev/block/8:N and /sys/class/block/<name> lead to /sys/block */
-            if (DevBlock != NULL)
+            _snprintf(Path, sizeof(Path), "%s/%s", DiskPath, Name);
+            _snprintf(Text, sizeof(Text), "MAJOR=8\nMINOR=%lu\nDEVNAME=%s\nDEVTYPE=partition\nPARTN=%lu\n",
+                      Minor, Name, Number);
+            PartDir = TmfsSysDevice(Path, "block", 8, Minor, TRUE, Text);
+            if (PartDir != NULL)
             {
-                CHAR Link[16];
-
-                _snprintf(Link, sizeof(Link), "8:%lu", Minor);
-                if (Number == 0)
-                    _snprintf(Text, sizeof(Text), "../../block/%s", DiskName);
-                else
-                    _snprintf(Text, sizeof(Text), "../../block/%s/%s", DiskName, Name);
-                TmfsDiskLink(DevBlock, Link, Text);
-            }
-            if (ClassBlock != NULL)
-            {
-                if (Number == 0)
-                    _snprintf(Text, sizeof(Text), "../../block/%s", DiskName);
-                else
-                    _snprintf(Text, sizeof(Text), "../../block/%s/%s", DiskName, Name);
-                TmfsDiskLink(ClassBlock, Name, Text);
+                _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[i].Length / 512);
+                TmfsSysTextFile(PartDir, "size", Text, 0444, 0);
+                _snprintf(Text, sizeof(Text), "%I64u\n", TmfsDisks[Disk].Parts[i].Start / 512);
+                TmfsSysTextFile(PartDir, "start", Text, 0444, 0);
+                _snprintf(Text, sizeof(Text), "%lu\n", Number);
+                TmfsSysTextFile(PartDir, "partition", Text, 0444, 0);
+                TmfsSysTextFile(PartDir, "ro", "1\n", 0444, 0);
+                TmfsDereferenceDentry(PartDir);
             }
         }
         if (DiskDir != NULL)
@@ -544,11 +444,6 @@ TmfsDiskScan(VOID)
         DPRINT1("TMFS disk: Harddisk%lu is /dev/%s (%lu partitions)\n", Disk, DiskName,
                 TmfsDisks[Disk].PartCount - 1);
     }
-    if (ClassBlock != NULL) TmfsDereferenceDentry(ClassBlock);
-    if (Class != NULL) TmfsDereferenceDentry(Class);
-    if (DevBlock != NULL) TmfsDereferenceDentry(DevBlock);
-    if (SysDev != NULL) TmfsDereferenceDentry(SysDev);
     if (Block != NULL) TmfsDereferenceDentry(Block);
-    if (Sys != NULL) TmfsDereferenceDentry(Sys);
     if (Dev != NULL) TmfsDereferenceDentry(Dev);
 }

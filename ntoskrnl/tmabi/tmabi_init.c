@@ -864,6 +864,7 @@ TmInitStartServiceManager(VOID)
     TmfsHostScanDrives();
     /* NT disks as /dev/sdX[N], /sys/block (tmfs_disk.c) */
     TmfsDiskScan();
+    TmfsSysScan();
 
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\sbin", L"/usr/sbin");
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\bin", L"/usr/bin");

@@ -384,6 +384,13 @@ TmfsWriteFile(
     {
         return STATUS_ACCESS_DENIED;
     }
+
+    /* A /sys uevent file: the write is a device event (tmfs_sysfs.c) */
+    if (File->Inode->DevType == TMFS_DEV_SYS_UEVENT)
+    {
+        return (TmfsUeventWriteHook != NULL) ? TmfsUeventWriteHook(File, Buffer, Length, BytesWritten)
+                                             : STATUS_NOT_SUPPORTED;
+    }
     
     ExAcquireFastMutex(&File->Inode->Lock);
     if (File->Flags & 0x400)

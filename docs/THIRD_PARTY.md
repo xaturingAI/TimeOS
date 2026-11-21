@@ -174,3 +174,11 @@ was copied.
 - `/sys/block/<disk>/{dev,size,ro,removable,queue/*}`, `<part>/{start,partition}`: `Documentation/ABI/testing/sysfs-block`.
 - ioctl numbers BLKGETSIZE64 0x80081272, BLKGETSIZE 0x1260, BLKSSZGET 0x1268, BLKROGET 0x125e, BLKRRPART 0x125f, BLKBSZGET 0x80081270, BLKIOMIN 0x1278, BLKIOOPT 0x1279, BLKALIGNOFF 0x127a, BLKPBSZGET 0x127b: UAPI `linux/fs.h`; HDIO_GETGEO 0x0301 and `struct hd_geometry`: UAPI `linux/hdreg.h` (Linux-syscall-note).
 - `tests/disks/make_disk.py`: MBR layout (partition entries at 446, signature at 510) from the public MBR format description.
+
+## Netlink sockets, socket filters, /sys device events (2026-11-21)
+
+`ntoskrnl/tmabi/tmabi_linux_netlink.c`, `ntoskrnl/tmfs/tmfs_sysfs.c`: values and layouts only, no code.
+- UAPI `linux/netlink.h` (GPL-2.0 WITH Linux-syscall-note): `AF_NETLINK` 16, `NETLINK_KOBJECT_UEVENT` 15, `struct sockaddr_nl` (12 bytes), `SOL_NETLINK` 270 and its options (`NETLINK_ADD_MEMBERSHIP` 1, `DROP_MEMBERSHIP` 2, `PKTINFO` 3, `BROADCAST_ERROR` 4, `NO_ENOBUFS` 5, `LISTEN_ALL_NSID` 8, `LIST_MEMBERSHIPS` 9, `CAP_ACK` 10, `EXT_ACK` 11, `GET_STRICT_CHK` 12).
+- UAPI `linux/filter.h` and `linux/bpf_common.h`: classic BPF instruction encoding (`struct sock_filter`, `struct sock_fprog`, opcode classes, `BPF_MAXINSNS` 4096, `BPF_MEMWORDS` 16, `SKF_AD_OFF`); `asm-generic/socket.h`: `SO_ATTACH_FILTER` 26, `SO_DETACH_FILTER` 27, `SO_LOCK_FILTER` 44. The checker and interpreter follow the instruction semantics in the classic BPF documentation (`Documentation/networking/filter.rst`) and observed behaviour; no kernel code.
+- `Documentation/ABI/testing/sysfs-uevent` (writing ACTION [UUID [KEY=value]] to a `uevent` file, `SYNTH_UUID`, `SYNTH_ARG_`), `sysfs-devices`, `sysfs-dev`, `sysfs-class`; the uevent message layout and the `/sys/devices/virtual/{mem,tty}` entries as seen on Linux 7.3 (`cat .../uevent`, `readlink`).
+- Behaviour checked with `tests/linux-abi/l35_netlink.c` on Linux 7.3 as root of a user and network namespace.

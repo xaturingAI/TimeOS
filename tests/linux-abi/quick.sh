@@ -23,8 +23,13 @@ rm -f "$OUT/disk/"* "$OUT/serial.log"
     for spec in "$@"; do
         name="${spec%%=*}"; rest="${spec#*=}"; src="${rest%%:*}"; args=""
         [ "$rest" != "$src" ] && args="${rest#*:}"
-        gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
-            -Wa,-I"$OUT" -o "$OUT/disk/$name.exe" "$HERE/$src"
+        if grep -q '^#include <stdio.h>' "$HERE/$src"; then
+            # a test written against the C library (static glibc)
+            gcc -static -O2 -o "$OUT/disk/$name.exe" "$HERE/$src"
+        else
+            gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+                -Wa,-I"$OUT" -o "$OUT/disk/$name.exe" "$HERE/$src"
+        fi
         printf '"%%DBG%%" TMTEST_CASE %s\r\n%%D%%\\%s.exe %s\r\n"%%DBG%%" TMTEST_RC %s %%ERRORLEVEL%%\r\n' \
             "$name" "$name" "$args" "$name"
     done

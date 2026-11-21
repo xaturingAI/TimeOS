@@ -648,6 +648,41 @@ LONG_PTR TmLinuxInetSetsockopt(_In_ PTM_INET_SOCKET Socket, _In_ LONG Level, _In
 VOID TmLinuxInetRefreshEtc(_In_ PTMFS_DENTRY Dentry);
 VOID NTAPI TmLinuxInetSeedEtc(VOID);
 
+/* tmabi_linux_netlink.c: AF_NETLINK sockets and /sys device events
+ * (docs/design/linux-netlink.md) */
+#define TM_SPECIAL_NETLINK  11
+typedef struct _TM_NL_SOCKET *PTM_NL_SOCKET;
+VOID TmLinuxNetlinkInitialize(VOID);
+LONG_PTR TmLinuxNetlinkSocket(_In_ ULONG Type, _In_ LONG Protocol);
+PTM_NL_SOCKET TmLinuxNetlinkFromFd(_In_ LONG Fd, _Out_opt_ PTMFS_FILE *OutFile);
+VOID TmLinuxNetlinkFileClosed(_In_ PVOID Context);
+LONG_PTR TmLinuxNetlinkBind(_In_ PTM_NL_SOCKET Socket, _In_ PVOID UserAddress, _In_ ULONG Length);
+LONG_PTR TmLinuxNetlinkConnect(_In_ PTM_NL_SOCKET Socket, _In_ PVOID UserAddress, _In_ ULONG Length);
+LONG_PTR TmLinuxNetlinkGetName(_In_ PTM_NL_SOCKET Socket, _In_ PVOID UserAddress, _In_ PVOID UserLength,
+                               _In_ BOOLEAN Peer);
+LONG_PTR TmLinuxNetlinkSendTo(_In_ PTMFS_FILE File, _In_ PTM_NL_SOCKET Socket, _In_ PVOID UserBuffer,
+                              _In_ SIZE_T Length, _In_ ULONG Flags, _In_opt_ PVOID UserAddress,
+                              _In_ ULONG AddressLength);
+LONG_PTR TmLinuxNetlinkRecvFrom(_In_ PTMFS_FILE File, _In_ PTM_NL_SOCKET Socket, _Out_ PVOID UserBuffer,
+                                _In_ SIZE_T Length, _In_ ULONG Flags, _In_opt_ PVOID UserAddress,
+                                _In_opt_ PVOID UserAddressLength);
+LONG_PTR TmLinuxNetlinkSendmsg(_In_ PTMFS_FILE File, _In_ PTM_NL_SOCKET Socket, _In_ PVOID UserMsg, _In_ ULONG Flags);
+LONG_PTR TmLinuxNetlinkRecvmsg(_In_ PTMFS_FILE File, _In_ PTM_NL_SOCKET Socket, _Inout_ PVOID UserMsg,
+                               _In_ ULONG Flags);
+LONG_PTR TmLinuxNetlinkReadWrite(_In_ PTMFS_FILE File, _In_ PVOID UserBuffer, _In_ SIZE_T Length,
+                                 _In_ BOOLEAN IsWrite);
+LONG_PTR TmLinuxNetlinkReadvWritev(_In_ PTMFS_FILE File, _In_reads_(Count) ULONG64 (*Iov)[2], _In_ ULONG Count,
+                                   _In_ BOOLEAN IsWrite);
+ULONG TmLinuxNetlinkPollEvents(_In_ PTMFS_FILE File);
+LONG_PTR TmLinuxNetlinkIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID UserArgument);
+LONG_PTR TmLinuxNetlinkGetsockopt(_In_ PTM_NL_SOCKET Socket, _In_ LONG Level, _In_ LONG Option,
+                                  _Out_ PVOID UserValue, _Inout_ PVOID UserLength);
+LONG_PTR TmLinuxNetlinkSetsockopt(_In_ PTM_NL_SOCKET Socket, _In_ LONG Level, _In_ LONG Option,
+                                  _In_opt_ PVOID UserValue, _In_ ULONG Length);
+NTSTATUS NTAPI TmLinuxUeventWrite(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID Buffer, _In_ ULONG Length,
+                                  _Out_ PULONG Written);
+BOOLEAN TmLinuxUeventRefresh(_In_ PTMFS_DENTRY Dentry);
+
 /* tmabi_linux_socket.c: AF_UNIX sockets */
 #define TM_SPECIAL_UNIX     4
 VOID TmLinuxSocketInitialize(VOID);

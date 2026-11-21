@@ -747,6 +747,10 @@ TmLinuxSysSocket(
     {
         return TmLinuxInetSocket(Family, Type, Protocol);
     }
+    if (Family == 16)
+    {
+        return TmLinuxNetlinkSocket(Type, Protocol);
+    }
     if (Family != TM_AF_UNIX)
     {
         TmUnixLogOnce(1, "socket family", Family);
@@ -789,7 +793,7 @@ TmLinuxSysSocketpair(
     LONG Fds[2];
     LONG_PTR Result;
 
-    if (Family == 2 || Family == 10)
+    if (Family == 2 || Family == 10 || Family == 16)
     {
         return -TM_EOPNOTSUPP;
     }
@@ -967,6 +971,14 @@ TmLinuxSysBind(
             return TmLinuxInetBind(Inet, UserAddress, AddressLength);
         }
     }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkBind(Netlink, UserAddress, AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1028,6 +1040,14 @@ TmLinuxSysListen(
         if (Inet != NULL)
         {
             return TmLinuxInetListen(Inet, Backlog);
+        }
+    }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return -TM_EOPNOTSUPP;
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
@@ -1154,6 +1174,14 @@ TmLinuxSysConnect(
             return TmLinuxInetConnect(InetFile, Inet, UserAddress, AddressLength);
         }
     }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkConnect(Netlink, UserAddress, AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1276,6 +1304,14 @@ TmLinuxSysAccept4(
             return TmLinuxInetAccept(InetFile, Inet, UserAddress, UserAddressLength, Flags);
         }
     }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return -TM_EOPNOTSUPP;
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Listener);
     if (Result != 0)
     {
@@ -1376,6 +1412,14 @@ TmLinuxSysGetsockname(
             return TmLinuxInetGetName(Inet, UserAddress, UserAddressLength, Peer);
         }
     }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkGetName(Netlink, UserAddress, UserAddressLength, Peer);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -1424,6 +1468,14 @@ TmLinuxSysShutdown(
         if (Inet != NULL)
         {
             return TmLinuxInetShutdown(Inet, How);
+        }
+    }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return -TM_EOPNOTSUPP;
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
@@ -2541,6 +2593,16 @@ TmLinuxSysSendto(
                                      (ULONG)AddressLength);
         }
     }
+    {
+        PTMFS_FILE NlFile;
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, &NlFile);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkSendTo(NlFile, Netlink, UserBuffer, Length, Flags,
+                                        (AddressLength != 0) ? UserAddress : NULL, (ULONG)AddressLength);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2598,6 +2660,16 @@ TmLinuxSysRecvfrom(
         {
             return TmLinuxInetRecvFrom(InetFile, Inet, UserBuffer, Length, Flags, UserAddress,
                                        UserAddressLength, NULL);
+        }
+    }
+    {
+        PTMFS_FILE NlFile;
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, &NlFile);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkRecvFrom(NlFile, Netlink, UserBuffer, Length, Flags, UserAddress,
+                                          UserAddressLength);
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
@@ -2705,6 +2777,15 @@ TmLinuxSysSendmsg(
             return TmLinuxInetSendmsg(InetFile, Inet, UserMsg, Flags);
         }
     }
+    {
+        PTMFS_FILE NlFile;
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, &NlFile);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkSendmsg(NlFile, Netlink, UserMsg, Flags);
+        }
+    }
     Result = TmUnixFromFd(Fd, &File, &Socket);
     if (Result != 0)
     {
@@ -2782,6 +2863,15 @@ TmLinuxSysRecvmsg(
         if (Inet != NULL)
         {
             return TmLinuxInetRecvmsg(InetFile, Inet, UserMsg, Flags);
+        }
+    }
+    {
+        PTMFS_FILE NlFile;
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, &NlFile);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkRecvmsg(NlFile, Netlink, UserMsg, Flags);
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
@@ -2903,6 +2993,14 @@ TmLinuxSysGetsockopt(
         if (Inet != NULL)
         {
             return TmLinuxInetGetsockopt(Inet, Level, Option, UserValue, UserLength);
+        }
+    }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkGetsockopt(Netlink, Level, Option, UserValue, UserLength);
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
@@ -3033,6 +3131,14 @@ TmLinuxSysSetsockopt(
         if (Inet != NULL)
         {
             return TmLinuxInetSetsockopt(Inet, Level, Option, UserValue, Length);
+        }
+    }
+    {
+        PTM_NL_SOCKET Netlink = TmLinuxNetlinkFromFd(Fd, NULL);
+
+        if (Netlink != NULL)
+        {
+            return TmLinuxNetlinkSetsockopt(Netlink, Level, Option, UserValue, Length);
         }
     }
     Result = TmUnixFromFd(Fd, &File, &Socket);
