@@ -1369,6 +1369,7 @@ TmAbiLinuxProcessDestroy(
     TmLinuxMountRelease(LinuxData);
     TmLinuxMmRelease(LinuxData->Mm);
     TmLinuxSeccompRelease(LinuxData->SeccompFilter);
+    TmLinuxShmDetachAll((ULONG)(ULONG_PTR)Process->UniqueProcessId);
     ExFreePoolWithTag(LinuxData, 'nLmT');
 }
 
@@ -1516,6 +1517,10 @@ TmAbiLinuxSyscallDispatchOne(
             Frame->Rax = (ULONG_PTR)TmLinuxSysMmap((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi,
                                                    (ULONG)Frame->Rdx, (ULONG)Frame->R10,
                                                    (LONG)Frame->R8, (ULONG64)Frame->R9);
+            if ((LONG_PTR)Frame->Rax >= 0 && LinuxData != NULL && LinuxData->MlockFuture)
+            {
+                TmLinuxMlockNewMapping((ULONG_PTR)Frame->Rax, (SIZE_T)Frame->Rsi);
+            }
             break;
         }
 
@@ -1622,6 +1627,11 @@ TmAbiLinuxSyscallDispatchOne(
             /* Get file from descriptor table */
             PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
             
+            if (file != NULL && file->SpecialType == TM_SPECIAL_PTMX)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxPtmxIoctl(file, request, argp);
+                break;
+            }
             if (file != NULL && file->SpecialType == TM_SPECIAL_TTY)
             {
                 Frame->Rax = (ULONG_PTR)TmLinuxTtyIoctl(file->SpecialContext, request, argp);
@@ -2019,24 +2029,19 @@ TmAbiLinuxSyscallDispatchOne(
             
             /* Return Linux-compatible uname structure */
             /* struct utsname has 6 fields of 65 bytes each */
+            CHAR Uts[65 * 6];
+
+            /* sysname, nodename, release, version, machine, domainname */
+            RtlZeroMemory(Uts, sizeof(Uts));
+            RtlCopyMemory(Uts, "Linux", 6);
+            TmLinuxUtsNames(Uts + 65, Uts + 325);
+            RtlCopyMemory(Uts + 130, TM_LINUX_UNAME_RELEASE, sizeof(TM_LINUX_UNAME_RELEASE));
+            RtlCopyMemory(Uts + 195, TM_LINUX_UNAME_VERSION, sizeof(TM_LINUX_UNAME_VERSION));
+            RtlCopyMemory(Uts + 260, "x86_64", 7);
             __try
             {
-                ProbeForWrite(buf, 65 * 6, 1);
-                RtlZeroMemory(buf, 65 * 6);
-                
-                /* sysname */
-                RtlCopyMemory(buf, "Linux", 6);
-                /* nodename */
-                RtlCopyMemory((PUCHAR)buf + 65, "timeos", 7);
-                /* release */
-                RtlCopyMemory((PUCHAR)buf + 130, "6.1.0-timeos", 13);
-                /* version */
-                RtlCopyMemory((PUCHAR)buf + 195, "#1 SMP Thu Jan 1 00:00:00 UTC 2026", 33);
-                /* machine */
-                RtlCopyMemory((PUCHAR)buf + 260, "x86_64", 7);
-                /* domainname */
-                RtlCopyMemory((PUCHAR)buf + 325, "(none)", 7);
-                
+                ProbeForWrite(buf, sizeof(Uts), 1);
+                RtlCopyMemory(buf, Uts, sizeof(Uts));
                 Frame->Rax = 0;
             }
             __except (EXCEPTION_EXECUTE_HANDLER)
@@ -2066,6 +2071,68 @@ TmAbiLinuxSyscallDispatchOne(
 
         case 258:
             Frame->Rax = (ULONG_PTR)TmLinuxSysMkdirat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 29:   /* shmget */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysShmget((LONG)Frame->Rdi, (ULONG64)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 30:   /* shmat */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysShmat((LONG)Frame->Rdi, (ULONG_PTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 67:   /* shmdt */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysShmdt((ULONG_PTR)Frame->Rdi);
+            break;
+
+        case 31:   /* shmctl */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysShmctl((LONG)Frame->Rdi, (LONG)Frame->Rsi, (PVOID)Frame->Rdx);
+            break;
+
+        case 125:  /* capget */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysCapget((PVOID)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+
+        case 126:  /* capset */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysCapset((PVOID)Frame->Rdi, (PVOID)Frame->Rsi);
+            break;
+
+        case 149:  /* mlock */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMlock((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, 0);
+            break;
+
+        case 325:  /* mlock2 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMlock((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 150:  /* munlock */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMunlock((ULONG_PTR)Frame->Rdi, (SIZE_T)Frame->Rsi);
+            break;
+
+        case 151:  /* mlockall */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMlockall((ULONG)Frame->Rdi);
+            break;
+
+        case 152:  /* munlockall */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMunlockall();
+            break;
+
+        case 103:  /* syslog */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSyslog((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (LONG)Frame->Rdx);
+            break;
+
+        case 170:  /* sethostname */
+        case 171:  /* setdomainname */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysSetUtsName(SyscallNum == 171, (PCSTR)Frame->Rdi, (LONG)Frame->Rsi);
+            break;
+
+        case 133:  /* mknod */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMknodat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 259:  /* mknodat */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMknodat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                      (ULONG)Frame->R10);
             break;
 
         case 263:
@@ -2708,6 +2775,25 @@ TmAbiLinuxSyscallDispatchOne(
                         break;
                     }
 
+                    /* /dev/ptmx (or a char 5:2 node made by mknod): a new
+                     * terminal with this open file as its master */
+                    if (TargetDentry->Inode->FileType == TMFS_FILE_CHARDEV &&
+                        TargetDentry->Inode->DevType == TMFS_DEV_PTMX)
+                    {
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)TmLinuxPtmxOpen((ULONG)flags);
+                        break;
+                    }
+
+                    /* A read-only /proc or /sys file cannot be opened for
+                     * writing, even by root (as on Linux) */
+                    if ((flags & 3) != 0 && TmLinuxKernelFileReadOnly(TargetDentry))
+                    {
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)-13;  /* -EACCES */
+                        break;
+                    }
+
                     /* Open the existing file */
                     if (TargetDentry->Inode->FileType == TMFS_FILE_DIRECTORY)
                     {
@@ -2720,8 +2806,11 @@ TmAbiLinuxSyscallDispatchOne(
                     
                     if (!NT_SUCCESS(Status))
                     {
+                        /* -ENXIO (FIFO without a reader, device without a
+                         * driver), -ERESTARTSYS (a FIFO open interrupted),
+                         * -EINVAL, -ENOMEM */
                         TmfsDereferenceDentry(TargetDentry);
-                        Frame->Rax = (ULONG_PTR)-12;  /* -ENOMEM */
+                        Frame->Rax = (ULONG_PTR)TmLinuxErrno(Status);
                         break;
                     }
                     if ((flags & 01000) &&     /* O_TRUNC, whatever the access mode, as Linux does */
@@ -3027,7 +3116,7 @@ TmAbiLinuxSyscallDispatchOne(
             else
             {
                 /* For dup2/dup3, check if newfd is valid */
-                if (newfd < 0 || newfd >= 1024)
+                if (newfd < 0 || (ULONG)newfd >= TmLinuxNofileLimit())
                 {
                     InterlockedDecrement(&oldFile->RefCount);
                     Frame->Rax = (ULONG_PTR)-9;  /* -EBADF */
@@ -3092,6 +3181,10 @@ TmAbiLinuxSyscallDispatchOne(
             Frame->Rax = (ULONG_PTR)TmLinuxSysExecve(Frame);
             break;
         }
+
+        case 322:  /* sys_execveat */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysExecveat(Frame);
+            break;
         
         case 61:  /* sys_wait4 */
         {
@@ -3280,6 +3373,29 @@ TmAbiLinuxSyscallDispatchOne(
             Frame->Rax = (ULONG_PTR)TmLinuxSysSendmsg((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx);
             break;
         }
+
+        case 434:  /* pidfd_open */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPidfdOpen((LONG)Frame->Rdi, (ULONG)Frame->Rsi);
+            break;
+
+        case 424:  /* pidfd_send_signal */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPidfdSendSignal((LONG)Frame->Rdi, (LONG)Frame->Rsi, (PVOID)Frame->Rdx,
+                                                              (ULONG)Frame->R10);
+            break;
+
+        case 438:  /* pidfd_getfd */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysPidfdGetfd((LONG)Frame->Rdi, (LONG)Frame->Rsi, (ULONG)Frame->Rdx);
+            break;
+
+        case 307:  /* sendmmsg */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMmsg((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                   (ULONG)Frame->R10, NULL, FALSE);
+            break;
+
+        case 299:  /* recvmmsg */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysMmsg((LONG)Frame->Rdi, (PVOID)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                   (ULONG)Frame->R10, (PVOID)Frame->R8, TRUE);
+            break;
 
         case 47:  /* sys_recvmsg */
         {
@@ -3645,6 +3761,9 @@ TmAbiLinuxSyscallDispatchOne(
                 DPRINT1("TMABI LINUX: Unknown syscall %lu from pid %lu (%s): -ENOSYS\n",
                         SyscallNum, (ULONG)(ULONG_PTR)Process->UniqueProcessId,
                         LinuxData != NULL ? LinuxData->ExePath : "?");
+                TmLinuxKlog(4, "%s[%lu]: system call %lu is not implemented (-ENOSYS)",
+                            LinuxData != NULL ? LinuxData->ExePath : "?",
+                            (ULONG)(ULONG_PTR)Process->UniqueProcessId, SyscallNum);
             }
             Frame->Rax = (ULONG_PTR)-38;  /* -ENOSYS */
             break;

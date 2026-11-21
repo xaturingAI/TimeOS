@@ -312,6 +312,11 @@ typedef struct _TM_LINUX_PROCESS_DATA {
 #define TM_LINUX_RLIMIT_COUNT 16
     ULONG64 Rlimit[TM_LINUX_RLIMIT_COUNT][2];
     ULONG RlimitSet;
+    /* Capabilities (tmabi_linux_caps.c): effective, permitted, inheritable;
+     * CapsSet FALSE: all (root). Not kept across execve. */
+    ULONG64 Caps[3];
+    BOOLEAN CapsSet;
+    BOOLEAN MlockFuture;    /* mlockall(MCL_FUTURE): lock new mappings */
     LONG Nice;
     ULONG Personality;
     ULONG GroupCount;

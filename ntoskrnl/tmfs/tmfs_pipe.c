@@ -25,9 +25,16 @@ typedef struct _TMFS_PIPE_BUFFER {
     FAST_MUTEX Lock;
     KEVENT ReadEvent;
     KEVENT WriteEvent;
-    LONG RefCount;
-    BOOLEAN ReadEndOpen;
-    BOOLEAN WriteEndOpen;
+    LONG RefCount;          /* open files using the buffer (an O_RDWR FIFO file counts once) */
+    ULONG Readers;          /* files open for reading (O_RDONLY or O_RDWR) */
+    ULONG Writers;          /* files open for writing (O_WRONLY or O_RDWR) */
+    /* FIFOs (tmfs_pipe.c TmfsOpenFifo): how many read and write opens there
+     * ever were. A blocking open waits for the other side's count to
+     * change, as Linux does, so a partner that opens and closes at once
+     * still releases it. */
+    ULONG ReaderOpens;
+    ULONG WriterOpens;
+    KEVENT OpenEvent;       /* notification event, pulsed on every FIFO open */
 } TMFS_PIPE_BUFFER, *PTMFS_PIPE_BUFFER;
 
 #define TMFS_PIPE_DEFAULT_SIZE 65536
@@ -70,12 +77,15 @@ TmfsCreatePipe(
     PipeBuffer->WritePos = 0;
     PipeBuffer->Count = 0;
     PipeBuffer->RefCount = 2;  /* One for each end */
-    PipeBuffer->ReadEndOpen = TRUE;
-    PipeBuffer->WriteEndOpen = TRUE;
+    PipeBuffer->Readers = 1;
+    PipeBuffer->Writers = 1;
     
+    PipeBuffer->ReaderOpens = 1;
+    PipeBuffer->WriterOpens = 1;
     ExInitializeFastMutex(&PipeBuffer->Lock);
     KeInitializeEvent(&PipeBuffer->ReadEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&PipeBuffer->WriteEvent, SynchronizationEvent, TRUE);
+    KeInitializeEvent(&PipeBuffer->OpenEvent, NotificationEvent, FALSE);
     
     /* Create a pseudo-inode for the pipe */
     PipeInode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_REGULAR, 0600);
@@ -194,7 +204,7 @@ TmfsReadPipeEx(
      */
     ExAcquireFastMutex(&PipeBuffer->Lock);
     
-    while (PipeBuffer->Count == 0 && PipeBuffer->WriteEndOpen)
+    while (PipeBuffer->Count == 0 && (PipeBuffer->Writers != 0))
     {
         LARGE_INTEGER Timeout;
 
@@ -306,7 +316,7 @@ TmfsWritePipeEx(
         ULONG SpaceAvailable;
         LARGE_INTEGER Timeout;
 
-        if (!PipeBuffer->ReadEndOpen)
+        if (!(PipeBuffer->Readers != 0))
         {
             ExReleaseFastMutex(&PipeBuffer->Lock);
             return (*BytesWritten != 0) ? STATUS_SUCCESS : STATUS_PIPE_BROKEN;
@@ -371,51 +381,62 @@ TmfsClosePipeEnd(
     _In_ PTMFS_FILE File)
 {
     PTMFS_PIPE_BUFFER PipeBuffer;
-    
+    PTMFS_INODE Inode;
+    BOOLEAN Fifo, Free;
+
     if (File == NULL || File->Inode == NULL)
     {
         return;
     }
-    
-    PipeBuffer = (PTMFS_PIPE_BUFFER)File->Inode->Data;
+    Inode = File->Inode;
+    /* A FIFO's buffer hangs off its inode while anyone has it open; the
+     * inode lock keeps a concurrent open from finding it as it goes away */
+    Fifo = (Inode->FileType == TMFS_FILE_FIFO);
+    if (Fifo)
+    {
+        ExAcquireFastMutex(&Inode->Lock);
+    }
+    PipeBuffer = (PTMFS_PIPE_BUFFER)Inode->Data;
     if (PipeBuffer == NULL)
     {
+        if (Fifo)
+        {
+            ExReleaseFastMutex(&Inode->Lock);
+        }
         return;
     }
-    
+
     ExAcquireFastMutex(&PipeBuffer->Lock);
-    
-    if (File->IsPipeReadEnd)
+    /* An O_RDWR FIFO file is both ends */
+    if (File->IsPipeReadEnd && PipeBuffer->Readers != 0)
     {
-        PipeBuffer->ReadEndOpen = FALSE;
-        /* Wake up any waiting writers */
-        KeSetEvent(&PipeBuffer->WriteEvent, 0, FALSE);
+        PipeBuffer->Readers--;
     }
-    else if (File->IsPipeWriteEnd)
+    if (File->IsPipeWriteEnd && PipeBuffer->Writers != 0)
     {
-        PipeBuffer->WriteEndOpen = FALSE;
-        /* Wake up any waiting readers */
-        KeSetEvent(&PipeBuffer->ReadEvent, 0, FALSE);
+        PipeBuffer->Writers--;
     }
-    
+    /* Wake writers (no reader left: EPIPE) and readers (no writer: EOF) */
+    KeSetEvent(&PipeBuffer->WriteEvent, 0, FALSE);
+    KeSetEvent(&PipeBuffer->ReadEvent, 0, FALSE);
     PipeBuffer->RefCount--;
-    
-    if (PipeBuffer->RefCount == 0)
+    Free = (PipeBuffer->RefCount == 0);
+    ExReleaseFastMutex(&PipeBuffer->Lock);
+
+    if (Free)
     {
-        /* Both ends closed, free the pipe buffer */
-        ExReleaseFastMutex(&PipeBuffer->Lock);
-        
+        /* Both ends closed (anonymous pipe), or the last opener of a FIFO
+         * gone: the data is dropped, as on Linux */
         if (PipeBuffer->Data != NULL)
         {
             ExFreePoolWithTag(PipeBuffer->Data, 'DpmT');
         }
         ExFreePoolWithTag(PipeBuffer, 'PpmT');
-        
-        File->Inode->Data = NULL;
+        Inode->Data = NULL;
     }
-    else
+    if (Fifo)
     {
-        ExReleaseFastMutex(&PipeBuffer->Lock);
+        ExReleaseFastMutex(&Inode->Lock);
     }
 }
 
@@ -437,26 +458,159 @@ TmfsPipePollEvents(
     {
         if (PipeBuffer->Count > 0)
         {
-            Events |= 0x1;
+            Events |= 0x1;      /* POLLIN */
         }
-        if (!PipeBuffer->WriteEndOpen)
+        /* POLLHUP with no writer; for a FIFO only once a writer has opened
+         * since this file was (File->Offset keeps the count then), as
+         * Linux does, so a reader opened before any writer just waits */
+        if (PipeBuffer->Writers == 0 &&
+            (File->Inode->FileType != TMFS_FILE_FIFO || PipeBuffer->WriterOpens != (ULONG)File->Offset))
         {
             Events |= 0x10;
         }
     }
-    else if (File->IsPipeWriteEnd)
+    if (File->IsPipeWriteEnd)
     {
-        if (!PipeBuffer->ReadEndOpen)
+        if (PipeBuffer->Readers == 0)
         {
-            Events |= 0x8;
+            Events |= 0x8;      /* POLLERR */
         }
         else if (PipeBuffer->Count < PipeBuffer->Size)
         {
-            Events |= 0x4;
+            Events |= 0x4;      /* POLLOUT */
         }
     }
     ExReleaseFastMutex(&PipeBuffer->Lock);
     return Events;
+}
+
+/*
+ * TmfsOpenFifo
+ *
+ * Make File (an open of a FIFO inode) a pipe end, as fifo(7) describes:
+ *   O_RDONLY            waits until there is a writer (O_NONBLOCK: does not)
+ *   O_WRONLY            waits until there is a reader; O_NONBLOCK with no
+ *                       reader fails with STATUS_NO_SUCH_DEVICE (-ENXIO)
+ *   O_RDWR              both ends, never waits (Linux; POSIX leaves it open)
+ * The buffer is made by the first opener and dropped with the last one.
+ * A wait ends early with TMFS_STATUS_INTERRUPTED on a signal.
+ */
+NTSTATUS
+TmfsOpenFifo(
+    _Inout_ PTMFS_FILE File,
+    _In_ ULONG Flags)
+{
+    PTMFS_INODE Inode = File->Inode;
+    PTMFS_PIPE_BUFFER PipeBuffer;
+    ULONG Access = Flags & 3, Partner = 0;
+    PULONG PartnerOpens = NULL;
+    BOOLEAN NonBlock = (Flags & TMFS_O_NONBLOCK) != 0;
+
+    if (Access == 3)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    ExAcquireFastMutex(&Inode->Lock);
+    PipeBuffer = (PTMFS_PIPE_BUFFER)Inode->Data;
+    if (PipeBuffer == NULL)
+    {
+        PipeBuffer = ExAllocatePoolWithTag(NonPagedPool, sizeof(TMFS_PIPE_BUFFER), 'PpmT');
+        if (PipeBuffer == NULL)
+        {
+            ExReleaseFastMutex(&Inode->Lock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(PipeBuffer, sizeof(*PipeBuffer));
+        PipeBuffer->Data = ExAllocatePoolWithTag(NonPagedPool, TMFS_PIPE_DEFAULT_SIZE, 'DpmT');
+        if (PipeBuffer->Data == NULL)
+        {
+            ExFreePoolWithTag(PipeBuffer, 'PpmT');
+            ExReleaseFastMutex(&Inode->Lock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        PipeBuffer->Size = TMFS_PIPE_DEFAULT_SIZE;
+        ExInitializeFastMutex(&PipeBuffer->Lock);
+        KeInitializeEvent(&PipeBuffer->ReadEvent, SynchronizationEvent, FALSE);
+        KeInitializeEvent(&PipeBuffer->WriteEvent, SynchronizationEvent, TRUE);
+        KeInitializeEvent(&PipeBuffer->OpenEvent, NotificationEvent, FALSE);
+        Inode->Data = PipeBuffer;
+    }
+
+    ExAcquireFastMutex(&PipeBuffer->Lock);
+    if (Access == 1 && NonBlock && PipeBuffer->Readers == 0)
+    {
+        BOOLEAN Unused = (PipeBuffer->RefCount == 0);
+
+        ExReleaseFastMutex(&PipeBuffer->Lock);
+        if (Unused)
+        {
+            ExFreePoolWithTag(PipeBuffer->Data, 'DpmT');
+            ExFreePoolWithTag(PipeBuffer, 'PpmT');
+            Inode->Data = NULL;
+        }
+        ExReleaseFastMutex(&Inode->Lock);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+    if (Access == 0 || Access == 2)
+    {
+        File->IsPipeReadEnd = TRUE;
+        PipeBuffer->Readers++;
+        PipeBuffer->ReaderOpens++;
+    }
+    if (Access == 1 || Access == 2)
+    {
+        File->IsPipeWriteEnd = TRUE;
+        PipeBuffer->Writers++;
+        PipeBuffer->WriterOpens++;
+    }
+    PipeBuffer->RefCount++;
+    /* For poll's POLLHUP rule (pipe files have no file position) */
+    File->Offset = PipeBuffer->WriterOpens;
+    if (Access == 0 && !NonBlock && PipeBuffer->Writers == 0)
+    {
+        PartnerOpens = &PipeBuffer->WriterOpens;
+    }
+    else if (Access == 1 && PipeBuffer->Readers == 0)
+    {
+        PartnerOpens = &PipeBuffer->ReaderOpens;
+    }
+    if (PartnerOpens != NULL)
+    {
+        Partner = *PartnerOpens;
+    }
+    KePulseEvent(&PipeBuffer->OpenEvent, IO_NO_INCREMENT, FALSE);
+    /* A reader waiting for data gets its EOF check redone, a writer its EPIPE one */
+    KeSetEvent(&PipeBuffer->ReadEvent, 0, FALSE);
+    KeSetEvent(&PipeBuffer->WriteEvent, 0, FALSE);
+    ExReleaseFastMutex(&PipeBuffer->Lock);
+    ExReleaseFastMutex(&Inode->Lock);
+
+    /* Wait for the other side. Re-armed every 100 ms, like the pipe waits,
+     * so a missed pulse cannot hang it. The buffer stays: this file holds it. */
+    while (PartnerOpens != NULL)
+    {
+        LARGE_INTEGER Timeout;
+        NTSTATUS Status;
+        BOOLEAN Arrived;
+
+        ExAcquireFastMutex(&PipeBuffer->Lock);
+        Arrived = (*PartnerOpens != Partner);
+        ExReleaseFastMutex(&PipeBuffer->Lock);
+        if (Arrived)
+        {
+            break;
+        }
+        Timeout.QuadPart = -1000000LL;  /* 100 ms */
+        Status = KeWaitForSingleObject(&PipeBuffer->OpenEvent, UserRequest, UserMode, TRUE, &Timeout);
+        if (Status == STATUS_ALERTED || Status == STATUS_USER_APC)
+        {
+            TmfsClosePipeEnd(File);
+            File->IsPipeReadEnd = FALSE;
+            File->IsPipeWriteEnd = FALSE;
+            return TMFS_STATUS_INTERRUPTED;
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -581,7 +735,7 @@ TmfsPipeToPipe(
         ExAcquireFastMutex(&Second->Lock);
         if (Src->Count == 0)
         {
-            if (!Src->WriteEndOpen)
+            if (!(Src->Writers != 0))
             {
                 Status = STATUS_END_OF_FILE;
             }
@@ -591,7 +745,7 @@ TmfsPipeToPipe(
                 Status = STATUS_PIPE_EMPTY;
             }
         }
-        else if (!Dst->ReadEndOpen)
+        else if (!(Dst->Readers != 0))
         {
             Status = STATUS_PIPE_BROKEN;
         }

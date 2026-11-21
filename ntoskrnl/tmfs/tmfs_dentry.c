@@ -131,7 +131,7 @@ TmfsDestroyDentry(
  * Look up a child dentry by name in a directory.
  */
 PTMFS_DENTRY
-TmfsLookupDentry(
+TmfsLookupCachedDentry(
     _In_ PTMFS_DENTRY Parent,
     _In_ PCHAR Name,
     _In_ ULONG NameLength)
@@ -181,6 +181,47 @@ TmfsLookupDentry(
 }
 
 /*
+ * TmfsLookupDentry
+ *
+ * A child by name, referenced; NULL if there is none. In a folder of an NT
+ * drive the drive is asked (tmfs_host.c), so what was changed from Windows
+ * shows; in /mnt and /Devices/Storage a miss looks for new drives.
+ */
+PTMFS_DENTRY
+TmfsLookupDentry(
+    _In_ PTMFS_DENTRY Parent,
+    _In_ PCHAR Name,
+    _In_ ULONG NameLength)
+{
+    PTMFS_DENTRY Child;
+
+    if (Parent != NULL && Parent->Inode != NULL && Parent->Inode->Host && KeGetCurrentIrql() == PASSIVE_LEVEL)
+    {
+        Child = TmfsHostLookup(Parent, Name, NameLength);
+        if (Child != NULL)
+        {
+            return Child;
+        }
+        /* Not on the drive, but maybe a mount point over a missing name */
+        Child = TmfsLookupCachedDentry(Parent, Name, NameLength);
+        if (Child != NULL && Child->MountCount == 0)
+        {
+            TmfsDereferenceDentry(Child);
+            Child = NULL;
+        }
+        return Child;
+    }
+    Child = TmfsLookupCachedDentry(Parent, Name, NameLength);
+    if (Child == NULL && Parent != NULL && Parent->Inode != NULL && Parent->Inode->HostDrives &&
+        KeGetCurrentIrql() == PASSIVE_LEVEL)
+    {
+        TmfsHostMissedDrive();
+        Child = TmfsLookupCachedDentry(Parent, Name, NameLength);
+    }
+    return Child;
+}
+
+/*
  * TmfsAddDentry
  * 
  * Add a child dentry to a directory.
@@ -203,8 +244,8 @@ TmfsAddDentry(
         return STATUS_NOT_A_DIRECTORY;
     }
     
-    /* Check for duplicate name */
-    Existing = TmfsLookupDentry(Parent, Child->Name, Child->NameLength);
+    /* Check for duplicate name (in the cache: the caller asked the drive) */
+    Existing = TmfsLookupCachedDentry(Parent, Child->Name, Child->NameLength);
     if (Existing != NULL)
     {
         DPRINT1("TMFS: Dentry '%s' already exists\n", Child->Name);
@@ -394,14 +435,25 @@ TmfsCreateFile(
         TmfsDereferenceDentry(Existing);
         return STATUS_OBJECT_NAME_COLLISION;
     }
+
+    /* In a folder of an NT drive the file is made on the drive first */
+    if (Parent->Inode->Host)
+    {
+        Status = TmfsHostCreate(Parent, Name, NameLength, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
     
     /* Create new inode for regular file */
-    NewInode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_REGULAR, Mode);
+    NewInode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_REGULAR, Parent->Inode->Host ? 0755 : Mode);
     if (NewInode == NULL)
     {
         DPRINT1("TMFS: Failed to create inode\n");
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    NewInode->Host = Parent->Inode->Host;
     
     /* Create new dentry */
     ChildDentry = TmfsCreateDentry(Name, NameLength, NewInode, Parent);

@@ -1875,7 +1875,7 @@ TmLinuxDefaultRlimit(
         case 3:  /* RLIMIT_STACK */      *Current = 8 * 1024 * 1024; break;
         case 4:  /* RLIMIT_CORE */       *Current = 0; break;
         case 6:  /* RLIMIT_NPROC */      *Current = *Maximum = 1024; break;
-        case 7:  /* RLIMIT_NOFILE */     *Current = 1024; *Maximum = 4096; break;
+        case 7:  /* RLIMIT_NOFILE */     *Current = 1024; *Maximum = TM_LINUX_NR_OPEN; break;
         case 8:  /* RLIMIT_MEMLOCK */    *Current = *Maximum = 8 * 1024 * 1024; break;
         case 11: /* RLIMIT_SIGPENDING */ *Current = *Maximum = 1024; break;
         case 12: /* RLIMIT_MSGQUEUE */   *Current = *Maximum = 819200; break;
@@ -1900,6 +1900,19 @@ TmLinuxCurrentRlimit(
         return;
     }
     TmLinuxDefaultRlimit(Resource, Current, Maximum);
+}
+
+/* RLIMIT_NOFILE's soft limit for the current process: new descriptors are
+ * below it (open: -EMFILE, dup2: -EBADF, F_DUPFD: -EINVAL). TMFS asks
+ * through TmfsFdLimitHook. */
+ULONG
+NTAPI
+TmLinuxNofileLimit(VOID)
+{
+    ULONG64 Current, Maximum;
+
+    TmLinuxCurrentRlimit(PsGetCurrentProcess()->AbiProcessData, 7, &Current, &Maximum);
+    return (ULONG)min(Current, (ULONG64)TM_LINUX_NR_OPEN);
 }
 
 /*
@@ -1961,12 +1974,9 @@ TmLinuxSetrlimit(
     {
         return STATUS_INVALID_PARAMETER;
     }
-    /* RLIMIT_NOFILE above the kernel's nr_open (1048576) is EPERM on Linux */
-    if (Resource == 7 && Value[1] != TM_RLIM_INFINITY && Value[1] > 1048576)
-    {
-        return STATUS_ACCESS_DENIED;
-    }
-    if (Resource == 7 && Value[1] == TM_RLIM_INFINITY)
+    /* RLIMIT_NOFILE above nr_open is EPERM on Linux; here nr_open is the
+     * size of the descriptor table, so no promise is made that cannot hold */
+    if (Resource == 7 && Value[1] > TM_LINUX_NR_OPEN)
     {
         return STATUS_ACCESS_DENIED;
     }

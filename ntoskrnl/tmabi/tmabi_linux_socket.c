@@ -917,6 +917,11 @@ TmUnixBindPath(
         return -TM_ENOTDIR;
     }
 
+    if (TmfsIsHost(Parent))
+    {
+        TmfsDereferenceDentry(Parent);
+        return -1;  /* -EPERM: an NT drive holds no socket nodes */
+    }
     Status = TmfsCreateFile(Parent, Name, (ULONG)strlen(Name), Mode, &Dentry);
     TmfsDereferenceDentry(Parent);
     if (!NT_SUCCESS(Status))

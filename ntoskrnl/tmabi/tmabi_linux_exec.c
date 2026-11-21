@@ -327,6 +327,9 @@ TmLinuxReadImage(
     return 0;
 }
 
+static LONG_PTR TmLinuxExecveAt(_In_ PKTRAP_FRAME Frame, _In_ LONG Dfd, _In_ PCSTR UserPath, _In_ PVOID UserArgv,
+                                _In_ PVOID UserEnvp, _In_ ULONG Flags);
+
 /*
  * Remove every mapping from the user part of the current address space,
  * except the block that holds this thread's TEB (the NT side of the thread
@@ -387,14 +390,42 @@ TmLinuxUnmapUserSpace(VOID)
     }
 }
 
+/*
+ * execveat(2): as execve, the program found relative to Dfd; AT_EMPTY_PATH
+ * with an empty path runs the open file Dfd itself (fexecve);
+ * AT_SYMLINK_NOFOLLOW refuses a symbolic link (-ELOOP).
+ */
+LONG_PTR
+TmLinuxSysExecveat(
+    _In_ PKTRAP_FRAME Frame)
+{
+    ULONG Flags = (ULONG)Frame->R8;
+
+    if (Flags & ~(ULONG)(0x1000 /* AT_EMPTY_PATH */ | 0x100 /* AT_SYMLINK_NOFOLLOW */))
+    {
+        return -TM_EINVAL;
+    }
+    return TmLinuxExecveAt(Frame, (LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (PVOID)Frame->Rdx, (PVOID)Frame->R10, Flags);
+}
+
 LONG_PTR
 TmLinuxSysExecve(
     _In_ PKTRAP_FRAME Frame)
 {
+    return TmLinuxExecveAt(Frame, -100 /* AT_FDCWD */, (PCSTR)Frame->Rdi, (PVOID)Frame->Rsi, (PVOID)Frame->Rdx, 0);
+}
+
+static
+LONG_PTR
+TmLinuxExecveAt(
+    _In_ PKTRAP_FRAME Frame,
+    _In_ LONG Dfd,
+    _In_ PCSTR UserPath,
+    _In_ PVOID UserArgv,
+    _In_ PVOID UserEnvp,
+    _In_ ULONG Flags)
+{
     PEPROCESS Process = PsGetCurrentProcess();
-    PCSTR UserPath = (PCSTR)Frame->Rdi;
-    PVOID UserArgv = (PVOID)Frame->Rsi;
-    PVOID UserEnvp = (PVOID)Frame->Rdx;
     PCHAR Path = NULL, ArgBlock = NULL, EnvBlock = NULL;
     PULONG ArgOffsets = NULL;
     PVOID Image = NULL;
@@ -445,10 +476,20 @@ TmLinuxSysExecve(
      * be a script again. */
     for (Depth = 0; ; Depth++)
     {
-        Status = TmLinuxLookupAt(-100 /* AT_FDCWD */, Path, 0, &Dentry);
+        /* The program relative to Dfd (execveat); an interpreter of a "#!"
+         * script from the current directory, as execve does */
+        Status = (Depth == 0) ? TmLinuxLookupAt(Dfd, Path, Flags, &Dentry)
+                              : TmLinuxLookupAt(-100 /* AT_FDCWD */, Path, 0, &Dentry);
         if (!NT_SUCCESS(Status))
         {
             Result = TmLinuxErrno(Status);
+            goto Fail;
+        }
+        if (Depth == 0 && (Flags & 0x100) && Dentry->Inode != NULL &&
+            Dentry->Inode->FileType == TMFS_FILE_SYMLINK)
+        {
+            TmfsDereferenceDentry(Dentry);
+            Result = -TM_ELOOP;     /* execveat AT_SYMLINK_NOFOLLOW on a link */
             goto Fail;
         }
         Result = TmLinuxReadImage(Dentry, &Image, &ImageSize);
@@ -498,6 +539,8 @@ TmLinuxSysExecve(
     TmLinuxEndOtherThreads();
     TmLinuxVforkRelease(Process, TRUE);
     TmLinuxThreadExecReset();
+    /* The old address space goes, with its System V shm attachments */
+    TmLinuxShmDetachAll((ULONG)(ULONG_PTR)Process->UniqueProcessId);
     TmLinuxUnmapUserSpace();
 
     /* 4. New image. The loader keeps descriptors (minus close-on-exec),

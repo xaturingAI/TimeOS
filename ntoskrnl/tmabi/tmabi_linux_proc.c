@@ -344,7 +344,7 @@ TmLinuxProcRefresh(
         TmLinuxInetRefreshEtc(Dentry);
         return;
     }
-    if (TmLinuxProcSysRefresh(Dentry))
+    if (TmLinuxProcSysRefresh(Dentry) || TmLinuxSysctlRefresh(Dentry))
     {
         return;
     }
@@ -975,7 +975,7 @@ TmLinuxProcRefreshFds(
 {
     PTMFS_DENTRY ProcDirectory, Directory, FdDirectory;
     CHAR Name[16], Target[128];
-    ULONG Fd;
+    ULONG Fd, Capacity;
 
     if (!NT_SUCCESS(TmLinuxProcOpenDirectory(&ProcDirectory)))
     {
@@ -1006,7 +1006,8 @@ TmLinuxProcRefreshFds(
             TmfsUnlinkFile(FdDirectory, Child);
             TmfsDereferenceDentry(Child);
         }
-        for (Fd = 0; Fd < 256; Fd++)
+        Capacity = TmLinuxProcessFdCapacity(ProcessId);
+        for (Fd = 0; Fd < Capacity; Fd++)
         {
             if (TmLinuxProcessFdTarget(ProcessId, Fd, Target, sizeof(Target)))
             {

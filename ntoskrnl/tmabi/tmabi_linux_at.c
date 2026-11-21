@@ -206,6 +206,80 @@ TmLinuxSysMkdirat(
     return NT_SUCCESS(Status) ? 0 : (Status == STATUS_OBJECT_NAME_COLLISION ? -TM_EEXIST : TmLinuxErrno(Status));
 }
 
+/*
+ * mknodat(2) / mknod(2): a regular file, FIFO, socket node, or character or
+ * block device node. Every process is root (CAP_MKNOD) until users exist. A
+ * device node gets its number (st_rdev); opening it reaches the TimeOS
+ * driver for that number, or fails with -ENXIO when there is none, as on
+ * Linux. Directories: -EPERM; other types: -EINVAL.
+ */
+LONG_PTR
+TmLinuxSysMknodat(
+    _In_ LONG Dfd,
+    _In_ PCSTR UserPath,
+    _In_ ULONG Mode,
+    _In_ ULONG Dev)
+{
+    TM_AT_PATH At;
+    PTMFS_DENTRY Dentry;
+    PTMFS_INODE Inode;
+    TMFS_FILE_TYPE Type;
+    LONG_PTR Result;
+    NTSTATUS Status;
+
+    switch (Mode & 0170000)
+    {
+        case 0:
+        case 0100000: Type = TMFS_FILE_REGULAR; break;
+        case 0010000: Type = TMFS_FILE_FIFO; break;
+        case 0140000: Type = TMFS_FILE_SOCKET; break;
+        case 0020000: Type = TMFS_FILE_CHARDEV; break;
+        case 0060000: Type = TMFS_FILE_BLOCKDEV; break;
+        case 0040000: return -TM_EPERM;
+        default:      return -TM_EINVAL;
+    }
+    Result = TmAtResolve(Dfd, UserPath, &At);
+    if (Result != 0)
+    {
+        return Result;
+    }
+    if (TmAtIsDot(&At) || TmAtExists(&At))
+    {
+        TmAtRelease(&At);
+        return -TM_EEXIST;
+    }
+    if (At.TrailingSlash)
+    {
+        TmAtRelease(&At);
+        return -TM_ENOENT;
+    }
+    if (Type != TMFS_FILE_REGULAR && TmfsIsHost(At.Parent))
+    {
+        TmAtRelease(&At);
+        return -TM_EPERM;     /* an NT drive holds no FIFOs, sockets or device nodes */
+    }
+    Status = TmfsCreateFile(At.Parent, (PCHAR)At.Leaf, At.LeafLength, (Mode & 07777) & ~TmAtUmask(), &Dentry);
+    if (!NT_SUCCESS(Status))
+    {
+        TmAtRelease(&At);
+        return (Status == STATUS_OBJECT_NAME_COLLISION) ? -TM_EEXIST : TmLinuxErrno(Status);
+    }
+    Inode = Dentry->Inode;
+    ExAcquireFastMutex(&Inode->Lock);
+    Inode->FileType = Type;
+    if (Type == TMFS_FILE_CHARDEV || Type == TMFS_FILE_BLOCKDEV)
+    {
+        /* The kernel ABI's 32-bit dev has the same bits as st_rdev here */
+        Inode->Rdev = Dev;
+        Inode->DevType = (Type == TMFS_FILE_CHARDEV) ? TmfsDevTypeFromRdev(Dev) : TMFS_DEV_NODRIVER;
+    }
+    ExReleaseFastMutex(&Inode->Lock);
+    TmLinuxNotifyEntry(At.Parent, At.Leaf, At.LeafLength, TM_IN_CREATE, 0, FALSE);
+    TmfsDereferenceDentry(Dentry);
+    TmAtRelease(&At);
+    return 0;
+}
+
 LONG_PTR
 TmLinuxSysUnlinkat(
     _In_ LONG Dfd,
@@ -490,6 +564,12 @@ TmLinuxSysSymlinkat(
         Result = -TM_EEXIST;
         goto Done;
     }
+    /* An NT drive holds no symbolic links (vfat: EPERM) */
+    if (TmfsIsHost(At.Parent))
+    {
+        Result = -TM_EPERM;
+        goto Done;
+    }
     Inode = TmfsCreateInode(TmfsGetSuperblock(), TMFS_FILE_SYMLINK, 0777);
     if (Inode == NULL)
     {
@@ -579,6 +659,11 @@ TmLinuxSysSyncFd(
                      (File->Inode != NULL && File->Inode->FileType == TMFS_FILE_SOCKET)))
     {
         return -TM_EINVAL;
+    }
+    /* A file of an NT drive: its data goes back to the drive */
+    if (File->Dentry != NULL && TmfsIsHost(File->Dentry))
+    {
+        return NT_SUCCESS(TmfsHostSync(File->Dentry)) ? 0 : -TM_EIO;
     }
     /* With a persistent store, write the saved root now (everything, not
      * only this file: one consistent index); without one there is nothing
@@ -875,6 +960,13 @@ TmLinuxSysLinkat(
     {
         TmfsDereferenceDentry(Source);
         return Result;
+    }
+    /* No hard links on an NT drive, nor between it and the rest */
+    if (Inode->Host || TmfsIsHost(At.Parent))
+    {
+        TmAtRelease(&At);
+        TmfsDereferenceDentry(Source);
+        return (Inode->Host && TmfsIsHost(At.Parent)) ? -TM_EPERM : -18 /* EXDEV */;
     }
     if (TmAtIsDot(&At) || TmAtExists(&At))
     {

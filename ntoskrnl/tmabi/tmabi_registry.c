@@ -32,6 +32,15 @@ TmLinuxSignalInitialize(VOID);
 VOID
 NTAPI
 TmLinuxConsoleInitialize(VOID);
+VOID
+NTAPI
+TmLinuxSysctlInitialize(VOID);
+VOID
+NTAPI
+TmLinuxKlogInitialize(VOID);
+VOID
+NTAPI
+TmLinuxShmInitialize(VOID);
 
 VOID
 NTAPI
@@ -403,6 +412,9 @@ TmAbiInitialize(VOID)
     TmLinuxProcInitialize();
     TmLinuxTtyInitialize();
     TmLinuxConsoleInitialize();
+    TmLinuxSysctlInitialize();
+    TmLinuxKlogInitialize();
+    TmLinuxShmInitialize();
     Personality = TmAbiLinuxPersonality();
     if (Personality != NULL)
     {

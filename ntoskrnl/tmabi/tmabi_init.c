@@ -860,6 +860,8 @@ TmInitStartServiceManager(VOID)
      * are unpacked only when no saved root exists: once one does, it holds
      * them, and a package the user removed stays removed. */
     StoreState = TmfsStoreLoad();
+    /* NT drives as /Devices/Storage/<label>, /mnt/<letter> (tmfs_host.c) */
+    TmfsHostScanDrives();
 
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\sbin", L"/usr/sbin");
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\bin", L"/usr/bin");

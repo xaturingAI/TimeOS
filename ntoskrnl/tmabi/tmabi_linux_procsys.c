@@ -743,4 +743,5 @@ TmLinuxProcSysAddLocked(
     TmLinuxProcCreateFile(ProcDirectory, "filesystems", TmProcSysFilesystems,
                           sizeof(TmProcSysFilesystems) - 1, 0);
     TmProcSysAddCpuDirectory();
+    TmLinuxSysctlAddLocked(ProcDirectory);
 }

@@ -13,14 +13,94 @@
 #define NDEBUG
 #include <debug.h>
 
-#define TMFS_MAX_FDS        256
+#define TMFS_FD_INITIAL     64
 #define TMFS_FD_CLOEXEC     0x1
 #define TMFS_O_CLOEXEC      0x80000
+#define TMFS_FD_TAG         'TfmT'
+#define TMFS_FD_ARRAY_TAG   'AfmT'
+
+/*
+ * A descriptor table. It starts with TMFS_FD_INITIAL slots and doubles when
+ * a descriptor past the end is needed, up to TMFS_FD_NR_OPEN. The arrays
+ * move when it grows, so they are only touched under Lock. Which numbers a
+ * process may use is decided by TmfsFdLimitHook (RLIMIT_NOFILE).
+ */
 typedef struct _TMFS_FD_TABLE {
-    PTMFS_FILE Files[TMFS_MAX_FDS];
-    ULONG Flags[TMFS_MAX_FDS];
+    PTMFS_FILE *Files;
+    PULONG Flags;
+    ULONG Capacity;
     FAST_MUTEX Lock;
 } TMFS_FD_TABLE, *PTMFS_FD_TABLE;
+
+PTMFS_FD_LIMIT_HOOK TmfsFdLimitHook;
+
+/* The first descriptor number a new open may not use */
+static
+ULONG
+TmfsFdLimit(VOID)
+{
+    ULONG Limit = (TmfsFdLimitHook != NULL) ? TmfsFdLimitHook() : TMFS_FD_NR_OPEN;
+
+    return min(Limit, (ULONG)TMFS_FD_NR_OPEN);
+}
+
+static
+BOOLEAN
+TmfsFdArrays(
+    _In_ ULONG Capacity,
+    _Out_ PTMFS_FILE **Files,
+    _Out_ PULONG *Flags)
+{
+    *Files = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(PTMFS_FILE), TMFS_FD_ARRAY_TAG);
+    *Flags = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(ULONG), TMFS_FD_ARRAY_TAG);
+    if (*Files == NULL || *Flags == NULL)
+    {
+        if (*Files != NULL) ExFreePoolWithTag(*Files, TMFS_FD_ARRAY_TAG);
+        if (*Flags != NULL) ExFreePoolWithTag(*Flags, TMFS_FD_ARRAY_TAG);
+        return FALSE;
+    }
+    RtlZeroMemory(*Files, Capacity * sizeof(PTMFS_FILE));
+    RtlZeroMemory(*Flags, Capacity * sizeof(ULONG));
+    return TRUE;
+}
+
+/* Lock held. Make Fd a valid slot; FALSE if memory is short or Fd too big. */
+static
+BOOLEAN
+TmfsFdTableGrowLocked(
+    _Inout_ PTMFS_FD_TABLE FdTable,
+    _In_ ULONG Fd)
+{
+    PTMFS_FILE *Files;
+    PULONG Flags;
+    ULONG Capacity = FdTable->Capacity;
+
+    if (Fd < Capacity)
+    {
+        return TRUE;
+    }
+    if (Fd >= TMFS_FD_NR_OPEN)
+    {
+        return FALSE;
+    }
+    while (Capacity <= Fd)
+    {
+        Capacity *= 2;
+    }
+    Capacity = min(Capacity, (ULONG)TMFS_FD_NR_OPEN);
+    if (!TmfsFdArrays(Capacity, &Files, &Flags))
+    {
+        return FALSE;
+    }
+    RtlCopyMemory(Files, FdTable->Files, FdTable->Capacity * sizeof(PTMFS_FILE));
+    RtlCopyMemory(Flags, FdTable->Flags, FdTable->Capacity * sizeof(ULONG));
+    ExFreePoolWithTag(FdTable->Files, TMFS_FD_ARRAY_TAG);
+    ExFreePoolWithTag(FdTable->Flags, TMFS_FD_ARRAY_TAG);
+    FdTable->Files = Files;
+    FdTable->Flags = Flags;
+    FdTable->Capacity = Capacity;
+    return TRUE;
+}
 
 #ifndef ENABLE_TM_LINUX_ABI
 static PTMFS_FD_TABLE TmfsFallbackFdTable = NULL;
@@ -72,12 +152,12 @@ TmfsFdTableGetFile(
     PTMFS_FD_TABLE FdTable = Table;
     PTMFS_FILE File;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS)
+    if (FdTable == NULL)
     {
         return NULL;
     }
     ExAcquireFastMutex(&FdTable->Lock);
-    File = FdTable->Files[Fd];
+    File = (Fd < FdTable->Capacity) ? FdTable->Files[Fd] : NULL;
     if (File != NULL)
     {
         TmfsReferenceFile(File);
@@ -86,19 +166,43 @@ TmfsFdTableGetFile(
     return File;
 }
 
+/* How many slots a table has (descriptors are below this) */
+ULONG
+TmfsFdTableCapacity(
+    _In_opt_ PVOID Table)
+{
+    PTMFS_FD_TABLE FdTable = Table;
+    ULONG Capacity;
+
+    if (FdTable == NULL)
+    {
+        return 0;
+    }
+    ExAcquireFastMutex(&FdTable->Lock);
+    Capacity = FdTable->Capacity;
+    ExReleaseFastMutex(&FdTable->Lock);
+    return Capacity;
+}
+
 NTSTATUS
 TmfsFdTableCreate(
     _Out_ PVOID *Table)
 {
     PTMFS_FD_TABLE FdTable;
 
-    FdTable = ExAllocatePoolWithTag(NonPagedPool, sizeof(TMFS_FD_TABLE), 'TfmT');
+    FdTable = ExAllocatePoolWithTag(NonPagedPool, sizeof(TMFS_FD_TABLE), TMFS_FD_TAG);
     if (FdTable == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     RtlZeroMemory(FdTable, sizeof(TMFS_FD_TABLE));
+    if (!TmfsFdArrays(TMFS_FD_INITIAL, &FdTable->Files, &FdTable->Flags))
+    {
+        ExFreePoolWithTag(FdTable, TMFS_FD_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    FdTable->Capacity = TMFS_FD_INITIAL;
     ExInitializeFastMutex(&FdTable->Lock);
     *Table = FdTable;
     return STATUS_SUCCESS;
@@ -121,7 +225,13 @@ TmfsFdTableClone(
     }
 
     ExAcquireFastMutex(&Src->Lock);
-    for (i = 0; i < TMFS_MAX_FDS; i++)
+    if (!TmfsFdTableGrowLocked(Dst, Src->Capacity - 1))
+    {
+        ExReleaseFastMutex(&Src->Lock);
+        TmfsFdTableDestroy(Dst);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    for (i = 0; i < Src->Capacity; i++)
     {
         if (Src->Files[i] != NULL)
         {
@@ -148,7 +258,8 @@ TmfsFdTableDestroy(
         return;
     }
 
-    for (i = 0; i < TMFS_MAX_FDS; i++)
+    /* The table is no longer reachable: no lock needed */
+    for (i = 0; i < FdTable->Capacity; i++)
     {
         if (FdTable->Files[i] != NULL)
         {
@@ -161,7 +272,9 @@ TmfsFdTableDestroy(
         }
     }
 
-    ExFreePoolWithTag(FdTable, 'TfmT');
+    ExFreePoolWithTag(FdTable->Files, TMFS_FD_ARRAY_TAG);
+    ExFreePoolWithTag(FdTable->Flags, TMFS_FD_ARRAY_TAG);
+    ExFreePoolWithTag(FdTable, TMFS_FD_TAG);
 }
 
 VOID
@@ -169,34 +282,40 @@ TmfsFdTableCloseOnExec(
     _In_opt_ PVOID Table)
 {
     PTMFS_FD_TABLE FdTable = (PTMFS_FD_TABLE)Table;
-    PTMFS_FILE ToClose[TMFS_MAX_FDS];
-    ULONG i, Count = 0;
+    PTMFS_FILE ToClose[64];
+    ULONG i, Count, Next = 0;
 
     if (FdTable == NULL)
     {
         return;
     }
 
-    ExAcquireFastMutex(&FdTable->Lock);
-    for (i = 0; i < TMFS_MAX_FDS; i++)
+    /* In batches: files are closed without the lock held */
+    do
     {
-        if (FdTable->Files[i] != NULL && (FdTable->Flags[i] & TMFS_FD_CLOEXEC))
+        Count = 0;
+        ExAcquireFastMutex(&FdTable->Lock);
+        for (i = Next; i < FdTable->Capacity && Count < RTL_NUMBER_OF(ToClose); i++)
         {
-            ToClose[Count++] = FdTable->Files[i];
-            FdTable->Files[i] = NULL;
-            FdTable->Flags[i] = 0;
+            if (FdTable->Files[i] != NULL && (FdTable->Flags[i] & TMFS_FD_CLOEXEC))
+            {
+                ToClose[Count++] = FdTable->Files[i];
+                FdTable->Files[i] = NULL;
+                FdTable->Flags[i] = 0;
+            }
         }
-    }
-    ExReleaseFastMutex(&FdTable->Lock);
+        Next = i;
+        ExReleaseFastMutex(&FdTable->Lock);
 
-    for (i = 0; i < Count; i++)
-    {
-        if (TmfsFdReleaseHook != NULL)
+        for (i = 0; i < Count; i++)
         {
-            TmfsFdReleaseHook(FdTable, ToClose[i]);
+            if (TmfsFdReleaseHook != NULL)
+            {
+                TmfsFdReleaseHook(FdTable, ToClose[i]);
+            }
+            TmfsCloseFile(ToClose[i]);
         }
-        TmfsCloseFile(ToClose[i]);
-    }
+    } while (Count == RTL_NUMBER_OF(ToClose));
 }
 
 NTSTATUS
@@ -207,12 +326,17 @@ TmfsFdTableInstall(
 {
     PTMFS_FD_TABLE FdTable = (PTMFS_FD_TABLE)Table;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS)
+    if (FdTable == NULL || Fd >= TMFS_FD_NR_OPEN)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
     ExAcquireFastMutex(&FdTable->Lock);
+    if (!TmfsFdTableGrowLocked(FdTable, Fd))
+    {
+        ExReleaseFastMutex(&FdTable->Lock);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     if (FdTable->Files[Fd] != NULL)
     {
         ExReleaseFastMutex(&FdTable->Lock);
@@ -258,7 +382,7 @@ TmfsAllocateFdFrom(
 {
     PTMFS_FD_TABLE FdTable;
     NTSTATUS Status;
-    ULONG i;
+    ULONG i, Limit = TmfsFdLimit();
 
     Status = TmfsInitializeFdTable();
     if (!NT_SUCCESS(Status))
@@ -267,9 +391,15 @@ TmfsAllocateFdFrom(
     }
     FdTable = TmfsCurrentFdTable();
 
+    /* The lowest free number from MinFd that is below the limit (EMFILE) */
     ExAcquireFastMutex(&FdTable->Lock);
-    for (i = MinFd; i < TMFS_MAX_FDS; i++)
+    for (i = MinFd; i < Limit; i++)
     {
+        if (i >= FdTable->Capacity && !TmfsFdTableGrowLocked(FdTable, i))
+        {
+            ExReleaseFastMutex(&FdTable->Lock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
         if (FdTable->Files[i] == NULL)
         {
             FdTable->Files[i] = File;
@@ -295,7 +425,7 @@ TmfsAllocateFdAt(
     PTMFS_FD_TABLE FdTable;
     NTSTATUS Status;
 
-    if (DesiredFd >= TMFS_MAX_FDS)
+    if (DesiredFd >= TmfsFdLimit())
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -308,6 +438,11 @@ TmfsAllocateFdAt(
     FdTable = TmfsCurrentFdTable();
 
     ExAcquireFastMutex(&FdTable->Lock);
+    if (!TmfsFdTableGrowLocked(FdTable, DesiredFd))
+    {
+        ExReleaseFastMutex(&FdTable->Lock);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     if (FdTable->Files[DesiredFd] != NULL)
     {
         ExReleaseFastMutex(&FdTable->Lock);
@@ -328,12 +463,17 @@ TmfsFreeFd(
     PTMFS_FD_TABLE FdTable = TmfsCurrentFdTable();
     PTMFS_FILE File;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS)
+    if (FdTable == NULL)
     {
         return STATUS_INVALID_HANDLE;
     }
 
     ExAcquireFastMutex(&FdTable->Lock);
+    if (Fd >= FdTable->Capacity)
+    {
+        ExReleaseFastMutex(&FdTable->Lock);
+        return STATUS_INVALID_HANDLE;
+    }
     File = FdTable->Files[Fd];
     FdTable->Files[Fd] = NULL;
     FdTable->Flags[Fd] = 0;
@@ -359,13 +499,13 @@ TmfsGetFileFromFd(
     PTMFS_FD_TABLE FdTable = TmfsCurrentFdTable();
     PTMFS_FILE File;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS)
+    if (FdTable == NULL)
     {
         return NULL;
     }
 
     ExAcquireFastMutex(&FdTable->Lock);
-    File = FdTable->Files[Fd];
+    File = (Fd < FdTable->Capacity) ? FdTable->Files[Fd] : NULL;
     ExReleaseFastMutex(&FdTable->Lock);
 
     return File;
@@ -377,13 +517,20 @@ TmfsGetFdFlags(
     _Out_ PULONG Flags)
 {
     PTMFS_FD_TABLE FdTable = TmfsCurrentFdTable();
+    NTSTATUS Status = STATUS_INVALID_HANDLE;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS || FdTable->Files[Fd] == NULL)
+    if (FdTable == NULL)
     {
-        return STATUS_INVALID_HANDLE;
+        return Status;
     }
-    *Flags = FdTable->Flags[Fd];
-    return STATUS_SUCCESS;
+    ExAcquireFastMutex(&FdTable->Lock);
+    if (Fd < FdTable->Capacity && FdTable->Files[Fd] != NULL)
+    {
+        *Flags = FdTable->Flags[Fd];
+        Status = STATUS_SUCCESS;
+    }
+    ExReleaseFastMutex(&FdTable->Lock);
+    return Status;
 }
 
 NTSTATUS
@@ -392,13 +539,20 @@ TmfsSetFdFlags(
     _In_ ULONG Flags)
 {
     PTMFS_FD_TABLE FdTable = TmfsCurrentFdTable();
+    NTSTATUS Status = STATUS_INVALID_HANDLE;
 
-    if (FdTable == NULL || Fd >= TMFS_MAX_FDS || FdTable->Files[Fd] == NULL)
+    if (FdTable == NULL)
     {
-        return STATUS_INVALID_HANDLE;
+        return Status;
     }
-    FdTable->Flags[Fd] = Flags & TMFS_FD_CLOEXEC;
-    return STATUS_SUCCESS;
+    ExAcquireFastMutex(&FdTable->Lock);
+    if (Fd < FdTable->Capacity && FdTable->Files[Fd] != NULL)
+    {
+        FdTable->Flags[Fd] = Flags & TMFS_FD_CLOEXEC;
+        Status = STATUS_SUCCESS;
+    }
+    ExReleaseFastMutex(&FdTable->Lock);
+    return Status;
 }
 
 NTSTATUS

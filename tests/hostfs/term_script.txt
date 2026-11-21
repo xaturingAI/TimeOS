@@ -1,0 +1,4 @@
+@wait 1500
+echo "SHELL=[${BASH_VERSION%%.*}]"
+pwd
+exit

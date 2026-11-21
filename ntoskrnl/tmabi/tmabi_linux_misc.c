@@ -39,7 +39,7 @@
 #define TM_POLLERR      0x0008
 #define TM_POLLHUP      0x0010
 
-#define TM_MAX_FDS      256
+#define TM_SELECT_FDS   1024    /* FD_SETSIZE: what an fd_set of glibc or musl holds */
 #define TM_USER_HZ      100
 
 #define TM_RUSAGE_SELF      0
@@ -200,7 +200,7 @@ TmLinuxSysCloseRange(
     _In_ ULONG Last,
     _In_ ULONG Flags)
 {
-    ULONG Fd;
+    ULONG Fd, Capacity;
 
     if (Flags & ~(TM_CLOSE_RANGE_UNSHARE | TM_CLOSE_RANGE_CLOEXEC))
     {
@@ -215,7 +215,8 @@ TmLinuxSysCloseRange(
         TmMiscLogOnce(0, "close_range(CLOSE_RANGE_UNSHARE) with threads", Flags);
         return -TM_EINVAL;
     }
-    for (Fd = First; Fd < TM_MAX_FDS && Fd <= Last; Fd++)
+    Capacity = TmfsFdTableCapacity(((PTM_LINUX_PROCESS_DATA)PsGetCurrentProcess()->AbiProcessData)->FdTable);
+    for (Fd = First; Fd < Capacity && Fd <= Last; Fd++)
     {
         if (TmfsGetFileFromFd(Fd) == NULL)
         {
@@ -707,7 +708,7 @@ TmMiscSelect(
     _In_ LONG64 Timeout100ns,
     _Out_ PLONG64 Remaining100ns)
 {
-    UCHAR In[3][TM_MAX_FDS / 8], Out[3][TM_MAX_FDS / 8];
+    UCHAR In[3][TM_SELECT_FDS / 8], Out[3][TM_SELECT_FDS / 8];
     ULONG Bytes, Fd, Set;
     ULONG64 Deadline = 0;
     LONG_PTR Count;
@@ -717,9 +718,9 @@ TmMiscSelect(
     {
         return -TM_EINVAL;
     }
-    if (Nfds > TM_MAX_FDS)
+    if (Nfds > TM_SELECT_FDS)
     {
-        Nfds = TM_MAX_FDS;
+        Nfds = TM_SELECT_FDS;
     }
     Bytes = (((ULONG)Nfds + 63) / 64) * 8;
     RtlZeroMemory(In, sizeof(In));

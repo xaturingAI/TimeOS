@@ -270,7 +270,8 @@ TmLinuxSysXattr(
         else
         {
             Inode = File->Inode;
-            Result = TmXattrDo(Inode, Op, Name, Value, Size, Flags, UserValue);
+            Result = Inode->Host ? -95 /* EOPNOTSUPP: no xattrs on an NT drive */
+                                 : TmXattrDo(Inode, Op, Name, Value, Size, Flags, UserValue);
         }
     }
     else
@@ -298,7 +299,8 @@ TmLinuxSysXattr(
         if (Result == 0)
         {
             Inode = Dentry->Inode;
-            Result = TmXattrDo(Inode, Op, Name, Value, Size, Flags, UserValue);
+            Result = Inode->Host ? -95 /* EOPNOTSUPP: no xattrs on an NT drive */
+                                 : TmXattrDo(Inode, Op, Name, Value, Size, Flags, UserValue);
             TmfsDereferenceDentry(Dentry);
         }
     }

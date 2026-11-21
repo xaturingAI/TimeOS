@@ -44,6 +44,16 @@ TmfsUnlinkFile(
     {
         return STATUS_DIRECTORY_NOT_EMPTY;
     }
+
+    /* A file of an NT drive is deleted on the drive first */
+    if (Child->Inode->Host)
+    {
+        Status = TmfsHostRemove(Child);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
     
     /* Remove from parent */
     Status = TmfsRemoveDentry(Parent, Child);
@@ -96,6 +106,21 @@ TmfsRenameFile(
         return STATUS_NOT_A_DIRECTORY;
     }
     
+    /* Between an NT drive and the rest, or two drives: -EXDEV; on one drive
+     * the drive renames first (replacing what is there) */
+    if (OldChild->Inode->Host || NewParent->Inode->Host)
+    {
+        if (!OldChild->Inode->Host || !NewParent->Inode->Host || OldChild->Inode->HostRootPath != NULL)
+        {
+            return STATUS_NOT_SAME_DEVICE;
+        }
+        Status = TmfsHostRename(OldChild, NewParent, NewName, NewNameLength);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
     /* Check if new name already exists */
     ExistingEntry = TmfsLookupDentry(NewParent, NewName, NewNameLength);
     if (ExistingEntry != NULL)
@@ -183,6 +208,11 @@ TmfsSetMode(
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (Inode->Host)
+    {
+        /* An NT drive keeps no Unix modes (vfat without quiet: EPERM) */
+        return STATUS_PRIVILEGE_NOT_HELD;
+    }
     
     Inode->Mode = Mode & 07777;  /* Keep only permission bits */
     Inode->Ctime = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
@@ -203,6 +233,10 @@ TmfsSetOwner(
     _In_ ULONG Uid,
     _In_ ULONG Gid)
 {
+    if (Inode != NULL && Inode->Host)
+    {
+        return STATUS_PRIVILEGE_NOT_HELD;     /* no owners on an NT drive */
+    }
     if (Inode == NULL)
     {
         return STATUS_INVALID_PARAMETER;
@@ -305,6 +339,10 @@ TmfsExchangeEntries(
         A->Parent != ParentA || B->Parent != ParentB)
     {
         return STATUS_INVALID_PARAMETER;
+    }
+    if (A->Inode->Host || B->Inode->Host)
+    {
+        return STATUS_INVALID_PARAMETER;    /* RENAME_EXCHANGE: not on an NT drive */
     }
     if (A == B)
     {

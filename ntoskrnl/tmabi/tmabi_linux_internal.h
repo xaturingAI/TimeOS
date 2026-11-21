@@ -295,6 +295,7 @@ NTSTATUS TmLinuxSetupStack(_Inout_ PTM_ABI_EXEC_CONTEXT Context,
 
 /* tmabi_linux_exec.c: execve */
 LONG_PTR TmLinuxSysExecve(_In_ PKTRAP_FRAME Frame);
+LONG_PTR TmLinuxSysExecveat(_In_ PKTRAP_FRAME Frame);
 
 /* tmabi_linux_fork.c: fork, fork-like clone, wait4, exit status tracking */
 VOID NTAPI TmLinuxForkInitialize(VOID);
@@ -319,6 +320,21 @@ BOOLEAN TmLinuxSignalPendingForCurrent(VOID);
 /* tmabi_linux_tty.c: terminals */
 #define TM_SPECIAL_TTY      5   /* TMFS_FILE.SpecialType, with the kinds in tmabi_linux_event.c */
 #define TM_SPECIAL_INOTIFY  6
+#define TM_SPECIAL_PTMX     9   /* the master of a /dev/ptmx terminal (tmabi_linux_tty.c) */
+#define TM_SPECIAL_PIDFD    10  /* a process file descriptor (tmabi_linux_pidfd.c) */
+LONG_PTR TmLinuxSysPidfdOpen(_In_ LONG Pid, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysPidfdSendSignal(_In_ LONG Fd, _In_ LONG Signal, _In_opt_ PVOID UserInfo, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysPidfdGetfd(_In_ LONG Pidfd, _In_ LONG TargetFd, _In_ ULONG Flags);
+ULONG TmLinuxPidfdPoll(_In_ PTMFS_FILE File);
+VOID TmLinuxPidfdClosed(_In_ PVOID Process);
+LONG TmLinuxPidfdPid(_In_ LONG Fd);
+LONG_PTR TmLinuxPtmxOpen(_In_ ULONG Flags);
+VOID TmLinuxPtmxClosed(_In_ PVOID Terminal);
+LONG_PTR TmLinuxPtmxRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+LONG_PTR TmLinuxPtmxWrite(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+ULONG TmLinuxPtmxPollEvents(_In_ PTMFS_FILE File);
+LONG_PTR TmLinuxPtmxIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
+VOID TmLinuxTtySlaveOpened(_In_ PVOID Terminal);
 
 /* inotify event bits (tmabi_linux_inotify.c) */
 #define TM_IN_ACCESS        0x00000001
@@ -385,6 +401,51 @@ VOID TmLinuxProcThread(_In_ PEPROCESS Process, _In_ ULONG Tid, _In_ BOOLEAN Add)
 #define TM_PROC_FILE_SYSSTAT ((TMFS_DEV_TYPE)0x79)
 #define TM_PROC_FILE_UPTIME  ((TMFS_DEV_TYPE)0x7A)
 #define TM_PROC_FILE_LOADAVG ((TMFS_DEV_TYPE)0x7B)
+#define TM_PROC_FILE_HOSTNAME ((TMFS_DEV_TYPE)0x7C)   /* /proc/sys/kernel/hostname */
+#define TM_PROC_FILE_DOMAINNAME ((TMFS_DEV_TYPE)0x7D) /* /proc/sys/kernel/domainname */
+#define TM_PROC_FILE_UUID ((TMFS_DEV_TYPE)0x7E)       /* /proc/sys/kernel/random/uuid */
+
+/* What uname reports (docs/LINUX_COMPAT.md: the pinned version is not decided yet) */
+#define TM_LINUX_UNAME_RELEASE  "6.1.0-timeos"
+#define TM_LINUX_UNAME_VERSION  "#1 SMP Thu Jan 1 00:00:00 UTC 2026"
+/* Most descriptors a process can have: how far TMFS's table grows
+ * (tmfs_fd.c); RLIMIT_NOFILE's hard limit and /proc/sys/fs/nr_open */
+#define TM_LINUX_NR_OPEN        TMFS_FD_NR_OPEN
+ULONG NTAPI TmLinuxNofileLimit(VOID);
+ULONG TmLinuxProcessFdCapacity(_In_ HANDLE ProcessId);
+
+/* tmabi_linux_shm.c: System V shared memory */
+VOID NTAPI TmLinuxShmInitialize(VOID);
+LONG_PTR TmLinuxSysShmget(_In_ LONG Key, _In_ ULONG64 Size, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysShmat(_In_ LONG Id, _In_ ULONG_PTR Address, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysShmdt(_In_ ULONG_PTR Address);
+LONG_PTR TmLinuxSysShmctl(_In_ LONG Id, _In_ LONG Command, _In_opt_ PVOID UserBuffer);
+VOID TmLinuxShmFork(_In_ ULONG ParentPid, _In_ ULONG ChildPid);
+VOID TmLinuxShmDetachAll(_In_ ULONG Pid);
+
+/* tmabi_linux_caps.c */
+LONG_PTR TmLinuxSysCapget(_In_ PVOID UserHeader, _In_opt_ PVOID UserData);
+LONG_PTR TmLinuxSysCapset(_In_ PVOID UserHeader, _In_ PVOID UserData);
+LONG_PTR TmLinuxSysMlock(_In_ ULONG_PTR Address, _In_ SIZE_T Length, _In_ ULONG Flags);
+LONG_PTR TmLinuxSysMunlock(_In_ ULONG_PTR Address, _In_ SIZE_T Length);
+LONG_PTR TmLinuxSysMlockall(_In_ ULONG Flags);
+LONG_PTR TmLinuxSysMunlockall(VOID);
+VOID TmLinuxMlockNewMapping(_In_ ULONG_PTR Address, _In_ SIZE_T Length);
+LONG_PTR TmLinuxSysMmsg(_In_ LONG Fd, _In_ PVOID UserVector, _In_ ULONG Count, _In_ ULONG Flags,
+                        _In_opt_ PVOID UserTimeout, _In_ BOOLEAN Receive);
+
+/* tmabi_linux_klog.c: the kernel log dmesg reads */
+VOID NTAPI TmLinuxKlogInitialize(VOID);
+VOID TmLinuxKlog(_In_ ULONG Level, _In_z_ _Printf_format_string_ PCSTR Format, ...);
+LONG_PTR TmLinuxSysSyslog(_In_ LONG Type, _In_opt_ PVOID UserBuffer, _In_ LONG Length);
+
+/* tmabi_linux_sysctl.c */
+VOID NTAPI TmLinuxSysctlInitialize(VOID);
+VOID TmLinuxUtsNames(_Out_writes_(65) PCHAR Hostname, _Out_writes_(65) PCHAR Domainname);
+LONG_PTR TmLinuxSysSetUtsName(_In_ BOOLEAN Domain, _In_opt_ PCSTR UserName, _In_ LONG Length);
+BOOLEAN TmLinuxSysctlRefresh(_In_ PTMFS_DENTRY Dentry);
+BOOLEAN TmLinuxKernelFileReadOnly(_In_ PTMFS_DENTRY Dentry);
+VOID TmLinuxSysctlAddLocked(_In_ PTMFS_DENTRY ProcDirectory);
 VOID TmLinuxProcCreateFile(_In_ PTMFS_DENTRY Directory, _In_ PCSTR Name,
                            _In_reads_bytes_(Length) const VOID *Bytes, _In_ ULONG Length, _In_ TMFS_DEV_TYPE Kind);
 VOID TmLinuxProcSysAddLocked(_In_ PTMFS_DENTRY ProcDirectory);
@@ -412,6 +473,7 @@ LONG_PTR TmLinuxSysSymlinkat(_In_ PCSTR UserTarget, _In_ LONG NewDfd, _In_ PCSTR
 LONG_PTR TmLinuxSysFchmodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode);
 LONG_PTR TmLinuxSysFchownat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Uid, _In_ ULONG Gid, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysSyncFd(_In_ LONG Fd, _In_ BOOLEAN FileOnly);
+LONG_PTR TmLinuxSysMknodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode, _In_ ULONG Dev);
 
 LONG_PTR
 TmLinuxSysSync(VOID);

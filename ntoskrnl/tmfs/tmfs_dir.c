@@ -33,6 +33,12 @@ TmfsOpenDirectory(
         DPRINT1("TMFS: Not a directory\n");
         return STATUS_NOT_A_DIRECTORY;
     }
+
+    /* A folder of an NT drive: listed again from the drive */
+    if (Dentry->Inode->Host)
+    {
+        TmfsHostSyncDirectory(Dentry);
+    }
     
     /* Allocate file structure */
     NewFile = ExAllocatePoolWithTag(
@@ -295,13 +301,24 @@ TmfsCreateDirectory(
         TmfsDereferenceDentry(Existing);
         return STATUS_OBJECT_NAME_COLLISION;
     }
+
+    /* In a folder of an NT drive the folder is made on the drive first */
+    if (Parent->Inode->Host)
+    {
+        Status = TmfsHostCreate(Parent, Name, NameLength, TRUE);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
     
     /* Create new inode */
-    NewInode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_DIRECTORY, Mode);
+    NewInode = TmfsCreateInode(TmfsGlobalSuperblock, TMFS_FILE_DIRECTORY, Parent->Inode->Host ? 0755 : Mode);
     if (NewInode == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    NewInode->Host = Parent->Inode->Host;
     
     /* Create new dentry */
     ChildDentry = TmfsCreateDentry(Name, NameLength, NewInode, Parent);
@@ -355,14 +372,31 @@ TmfsRemoveDirectory(
         return STATUS_NOT_A_DIRECTORY;
     }
     
-    /* Check if directory is empty */
-    ExAcquireFastMutex(&Child->Lock);
-    if (!IsListEmpty(&Child->Children))
+    /* A folder of an NT drive: the drive says whether it is empty (the
+     * cache may lag behind) and removes it first */
+    if (Child->Inode->Host)
     {
-        ExReleaseFastMutex(&Child->Lock);
-        return STATUS_DIRECTORY_NOT_EMPTY;
+        if (Child->Inode->HostRootPath != NULL)
+        {
+            return STATUS_ACCESS_DENIED;    /* a drive's root */
+        }
+        Status = TmfsHostRemove(Child);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
     }
-    ExReleaseFastMutex(&Child->Lock);
+    else
+    {
+        /* Check if directory is empty */
+        ExAcquireFastMutex(&Child->Lock);
+        if (!IsListEmpty(&Child->Children))
+        {
+            ExReleaseFastMutex(&Child->Lock);
+            return STATUS_DIRECTORY_NOT_EMPTY;
+        }
+        ExReleaseFastMutex(&Child->Lock);
+    }
     
     /* Remove from parent */
     Status = TmfsRemoveDentry(Parent, Child);

@@ -453,6 +453,8 @@ TmLinuxSeccompEnter(
                 DPRINT1("TMABI LINUX: seccomp kills pid %lu at system call %lu (0x%lx)\n",
                         (ULONG)(ULONG_PTR)PsGetCurrentProcessId(), SyscallNumber, Ret);
             }
+            TmLinuxKlog(5, "audit: type=1326 pid=%lu syscall=%lu sig=31 (seccomp killed the process)",
+                        (ULONG)(ULONG_PTR)PsGetCurrentProcessId(), SyscallNumber);
             TmSeccompKill(TM_SIGSYS);
             *Result = -TM_ENOSYS;
             return FALSE;

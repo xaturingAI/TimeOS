@@ -113,6 +113,33 @@ rem AT_RANDOM of two separate programs (run.sh compares them)
 "%DBG%" TMTEST_CASE l22seccomp
 %D%\l22seccomp.exe
 "%DBG%" TMTEST_RC l22seccomp %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l23fifo
+%D%\l23fifo.exe
+"%DBG%" TMTEST_RC l23fifo %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l24sysctl
+%D%\l24sysctl.exe
+"%DBG%" TMTEST_RC l24sysctl %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l25fds
+%D%\l25fds.exe
+"%DBG%" TMTEST_RC l25fds %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l26pty
+%D%\l26pty.exe
+"%DBG%" TMTEST_RC l26pty %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l27syslog
+%D%\l27syslog.exe
+"%DBG%" TMTEST_RC l27syslog %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l28capsmlock
+%D%\l28capsmlock.exe
+"%DBG%" TMTEST_RC l28capsmlock %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l29execmmsg
+%D%\l29execmmsg.exe
+"%DBG%" TMTEST_RC l29execmmsg %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l30pidfd
+%D%\l30pidfd.exe
+"%DBG%" TMTEST_RC l30pidfd %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l31shm
+%D%\l31shm.exe
+"%DBG%" TMTEST_RC l31shm %ERRORLEVEL%
 %D%\l9sys.exe atrandom
 %D%\l9sys.exe atrandom
 

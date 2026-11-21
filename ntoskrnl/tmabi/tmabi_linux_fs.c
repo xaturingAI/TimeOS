@@ -75,6 +75,14 @@ TmLinuxErrno(
         case STATUS_USER_APC:               return -4;      /* EINTR */
         case STATUS_DIRECTORY_NOT_EMPTY:    return -39;
         case STATUS_NOT_SUPPORTED:          return -95;
+        case STATUS_NO_SUCH_DEVICE:         return -6;      /* ENXIO */
+        case STATUS_PRIVILEGE_NOT_HELD:     return -1;      /* EPERM */
+        case STATUS_CANNOT_DELETE:          return -13;     /* EACCES */
+        case STATUS_SHARING_VIOLATION:      return -16;     /* EBUSY */
+        case STATUS_NOT_SAME_DEVICE:        return -18;     /* EXDEV */
+        case STATUS_FILE_TOO_LARGE:         return -27;     /* EFBIG */
+        case STATUS_DISK_FULL:              return -28;     /* ENOSPC */
+        case STATUS_OBJECT_NAME_INVALID:    return -22;     /* EINVAL */
         case TMFS_STATUS_SEALED:            return -1;
         case TMFS_STATUS_INTERRUPTED:       return -TM_ERESTARTSYS;
         case STATUS_PIPE_EMPTY:
@@ -368,9 +376,13 @@ ULONG64
 TmLinuxRdevOf(
     _In_ PTMFS_INODE Inode)
 {
-    if (Inode->FileType != TMFS_FILE_CHARDEV)
+    if (Inode->FileType != TMFS_FILE_CHARDEV && Inode->FileType != TMFS_FILE_BLOCKDEV)
     {
         return 0;
+    }
+    if (Inode->Rdev != 0)
+    {
+        return Inode->Rdev;     /* made by mknod */
     }
     switch (Inode->DevType)
     {
@@ -677,6 +689,14 @@ TmLinuxFileTarget(
     {
         TmLinuxTtyName(File->SpecialContext, Target, Size);
     }
+    else if (File->SpecialType == TM_SPECIAL_PTMX)
+    {
+        _snprintf(Target, Size, "/dev/ptmx");
+    }
+    else if (File->SpecialType == TM_SPECIAL_PIDFD)
+    {
+        _snprintf(Target, Size, "anon_inode:[pidfd]");
+    }
     else if (File->IsPipeReadEnd || File->IsPipeWriteEnd)
     {
         _snprintf(Target, Size, "pipe:[%lu]", File->Inode != NULL ? File->Inode->InodeNumber : 0);
@@ -718,6 +738,34 @@ TmLinuxFdTarget(
     }
     TmLinuxFileTarget(File, Target, Size);
     return TRUE;
+}
+
+/* How many descriptor slots a Linux process's table has (0 if none) */
+ULONG
+TmLinuxProcessFdCapacity(
+    _In_ HANDLE ProcessId)
+{
+    PEPROCESS Process;
+    ULONG Capacity = 0;
+
+    if (!NT_SUCCESS(PsLookupProcessByProcessId(ProcessId, &Process)))
+    {
+        return 0;
+    }
+    if (Process->AbiPersonality == PsGetCurrentProcess()->AbiPersonality)
+    {
+        PTM_LINUX_PROCESS_DATA Data;
+
+        TmLinuxSignalLockProcessData();
+        Data = Process->AbiProcessData;
+        if (Data != NULL)
+        {
+            Capacity = TmfsFdTableCapacity(Data->FdTable);
+        }
+        TmLinuxSignalUnlockProcessData();
+    }
+    ObDereferenceObject(Process);
+    return Capacity;
 }
 
 /* The same for a descriptor of any Linux process */
@@ -1016,6 +1064,26 @@ TmLinuxUtimensatTimes(
         Inode->Mtime = (ULONG)(LONG)(((Times[3] == TM_UTIME_NOW) ? UnixNow : Times[2]) - BootTime);
     }
     Inode->Ctime = (ULONG)(LONG)(UnixNow - BootTime);
+    if (Inode->Host)
+    {
+        /* A file of an NT drive: the drive keeps the times */
+        PTMFS_DENTRY Target = (Dentry != NULL) ? Dentry : TmfsGetFileFromFd((ULONG)Dfd)->Dentry;
+
+        if (Target != NULL)
+        {
+            Status = TmfsHostSetTimes(Target,
+                                      (Times[1] == TM_UTIME_OMIT) ? -1 : BootTime + (LONG)Inode->Atime,
+                                      (Times[3] == TM_UTIME_OMIT) ? -1 : BootTime + (LONG)Inode->Mtime);
+            if (!NT_SUCCESS(Status))
+            {
+                if (Dentry != NULL)
+                {
+                    TmfsDereferenceDentry(Dentry);
+                }
+                return TmLinuxErrno(Status);
+            }
+        }
+    }
 
     if (Dentry != NULL)
     {
@@ -1084,6 +1152,10 @@ TmLinuxFsMagicOf(
 {
     PTMFS_DENTRY Top = Dentry;
 
+    if (TmfsIsHost(Dentry))
+    {
+        return TmfsHostFsMagic(Dentry);
+    }
     while (Top->Parent != NULL && Top->Parent->Parent != NULL)
     {
         Top = Top->Parent;
@@ -1299,7 +1371,7 @@ TmLinuxSysFcntl(
     {
         case TM_F_DUPFD:
         case TM_F_DUPFD_CLOEXEC:
-            if (Arg >= 256)
+            if (Arg >= TmLinuxNofileLimit())
             {
                 return -22;
             }

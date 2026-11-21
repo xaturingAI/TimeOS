@@ -72,6 +72,30 @@ TmfsCreateDeviceNode(
 }
 
 /*
+ * TmfsDevTypeFromRdev
+ *
+ * The device behind a Linux character device number, for a node made by
+ * mknod. st_rdev encoding (glibc makedev): minor bits 0-7 and 20-31, major
+ * bits 8-19 and 32-43. Numbers from Linux's devices.txt: 1:3 null, 1:5 zero,
+ * 1:8 random, 1:9 urandom, 5:0 tty, 5:1 console, 5:2 ptmx. Anything else has
+ * no driver here (open gives -ENXIO, as on Linux).
+ */
+TMFS_DEV_TYPE
+TmfsDevTypeFromRdev(
+    _In_ ULONG64 Rdev)
+{
+    ULONG Major = (ULONG)(((Rdev >> 8) & 0xfff) | ((Rdev >> 32) & ~0xfffULL));
+    ULONG Minor = (ULONG)((Rdev & 0xff) | ((Rdev >> 12) & ~0xffULL));
+
+    if (Major == 1 && Minor == 3) return TMFS_DEV_NULL;
+    if (Major == 1 && Minor == 5) return TMFS_DEV_ZERO;
+    if (Major == 1 && (Minor == 8 || Minor == 9)) return TMFS_DEV_URANDOM;
+    if (Major == 5 && (Minor == 0 || Minor == 1)) return TMFS_DEV_TTY;
+    if (Major == 5 && Minor == 2) return TMFS_DEV_PTMX;
+    return TMFS_DEV_NODRIVER;
+}
+
+/*
  * TmfsReadDevice
  * 
  * Read from a device file.

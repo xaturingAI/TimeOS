@@ -584,6 +584,8 @@ TmLinuxSysFork(
     DPRINT1("TMABI LINUX: fork: pid %lu created child pid %lu (tid %lu)\n",
             (ULONG)(ULONG_PTR)PsGetCurrentProcessId(), ChildPid, ChildTid);
 
+    /* System V shared memory attachments are inherited (tmabi_linux_shm.c) */
+    TmLinuxShmFork((ULONG)(ULONG_PTR)PsGetCurrentProcessId(), ChildPid);
     PsResumeThread(ChildThread, NULL);
     ObDereferenceObject(ChildThread);
     ZwClose(ThreadHandle);
@@ -1127,6 +1129,15 @@ TmLinuxSysWaitid(
     if (!(Options & (TM_WEXITED | TM_WSTOPPED | TM_WCONTINUED)))
     {
         return -TM_EINVAL;
+    }
+    if (IdType == 3 /* P_PIDFD */)
+    {
+        Id = TmLinuxPidfdPid(Id);
+        if (Id < 0)
+        {
+            return Id;      /* -EBADF */
+        }
+        IdType = 1;
     }
     if (IdType != 0 /* P_ALL */ && IdType != 1 /* P_PID */)
     {

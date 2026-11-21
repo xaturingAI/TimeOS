@@ -26,8 +26,13 @@
  * foreground process group; a background process that reads gets SIGTTIN,
  * one that changes settings (or writes, with TOSTOP) gets SIGTTOU.
  *
- * Not here yet: /dev/tty1 to tty9, /dev/ptmx for Linux programs, XON/XOFF,
- * packet mode.
+ * The front end can also be a Linux program: opening /dev/ptmx makes a
+ * terminal whose master is that open file (TM_SPECIAL_PTMX: TmLinuxPtmx*
+ * below), as on Linux, for terminal emulators, tmux, screen, ssh, script,
+ * expect. Its /dev/pts/N stays locked until unlockpt (TIOCSPTLCK 0); a
+ * master read after the last slave closed gives -EIO.
+ *
+ * Not here yet: /dev/tty1 to tty9, XON/XOFF, packet mode (TIOCPKT).
  *
  * Values and layouts (struct termios, 36 bytes; struct winsize; the c_*flag
  * bits; c_cc indices; ioctl numbers) are from the Linux UAPI headers
@@ -124,6 +129,12 @@
 #define TM_FIONREAD         0x541B
 #define TM_TIOCNOTTY        0x5422
 #define TM_TIOCGSID         0x5429
+#define TM_TIOCGPTN         0x80045430
+#define TM_TIOCSPTLCK       0x40045431
+#define TM_TIOCGPTLCK       0x80045439
+#define TM_TIOCPKT          0x5420
+#define TM_TIOCGPTPEER      0x5441
+#define TM_O_NOCTTY         0x100
 #define TM_TCGETS2          0x802C542A
 #define TM_TCSETS2          0x402C542B
 #define TM_TCSETSW2         0x402C542C
@@ -163,6 +174,9 @@ typedef struct _TM_TTY
     KEVENT OutputSpace;     /* the Linux side may write again */
 
     ULONG Index;            /* N of /dev/pts/N */
+    BOOLEAN Locked;         /* /dev/ptmx: slave opens give -EIO until unlockpt */
+    BOOLEAN SlaveOpened;    /* a slave file has existed */
+    LONG Slaves;            /* open slave files */
     PTMFS_DENTRY Node;      /* /dev/pts/N; open files on the terminal share its inode */
     HANDLE CreatorPid;      /* NT process whose Linux children get this terminal */
     BOOLEAN MasterOpen;     /* FALSE after the front end went away (hang-up) */
@@ -191,7 +205,6 @@ typedef struct _TM_TTY
 
 static FAST_MUTEX TmLinuxTtyListLock;
 static LIST_ENTRY TmLinuxTtyList;
-static LONG TmLinuxTtyNextIndex = -1;
 
 VOID
 NTAPI
@@ -633,8 +646,32 @@ TmLinuxTtyMasterCreate(
     t->c_cc[TM_VWERASE] = 0x17;     /* ^W */
     t->c_cc[TM_VLNEXT] = 0x16;      /* ^V */
 
-    /* /dev/pts/N, so ttyname() can name the terminal and stat() it */
-    Tty->Index = (ULONG)InterlockedIncrement(&TmLinuxTtyNextIndex);
+    /* /dev/pts/N: the lowest number no terminal has, as Linux's devpts
+     * gives (numbers are used again once a terminal is gone). In the list
+     * from here on, so the number stays taken. */
+    ExAcquireFastMutex(&TmLinuxTtyListLock);
+    for (Tty->Index = 0; ; Tty->Index++)
+    {
+        PLIST_ENTRY Entry;
+        BOOLEAN Taken = FALSE;
+
+        for (Entry = TmLinuxTtyList.Flink; Entry != &TmLinuxTtyList; Entry = Entry->Flink)
+        {
+            if (CONTAINING_RECORD(Entry, TM_TTY, Entry)->Index == Tty->Index)
+            {
+                Taken = TRUE;
+                break;
+            }
+        }
+        if (!Taken)
+        {
+            break;
+        }
+    }
+    InsertTailList(&TmLinuxTtyList, &Tty->Entry);
+    ExReleaseFastMutex(&TmLinuxTtyListLock);
+
+    /* so ttyname() can name the terminal and stat() it */
     {
         PTMFS_SUPERBLOCK Superblock = TmfsGetSuperblock();
         PTMFS_DENTRY PtsDir;
@@ -665,10 +702,6 @@ TmLinuxTtyMasterCreate(
             DPRINT1("TMABI LINUX: no /dev/pts node for terminal %lu\n", Tty->Index);
         }
     }
-
-    ExAcquireFastMutex(&TmLinuxTtyListLock);
-    InsertTailList(&TmLinuxTtyList, &Tty->Entry);
-    ExReleaseFastMutex(&TmLinuxTtyListLock);
 
     *Terminal = Tty;
     return STATUS_SUCCESS;
@@ -899,6 +932,61 @@ TmLinuxTtyOpenControlling(
     return (LONG_PTR)Fd;
 }
 
+/*
+ * Open the slave side of a referenced terminal (the reference goes to the
+ * new file). A session leader with no controlling terminal that opens a
+ * terminal nobody controls, without O_NOCTTY, gets it as its controlling
+ * terminal, as on Linux (terminal emulators and sshd rely on this).
+ */
+static
+LONG_PTR
+TmLinuxTtyOpenSlave(
+    _In_ PTM_TTY Tty,
+    _In_ ULONG Flags)
+{
+    PTMFS_FILE File;
+    ULONG Fd, Group;
+    BOOLEAN Leader;
+    ULONG Session = TmLinuxTtyCallerSession(&Group, &Leader);
+
+    if (Tty->Locked)
+    {
+        TmLinuxTtyDereference(Tty);
+        return -TM_EIO;
+    }
+    File = TmLinuxCreateTtyFile(Tty, Tty->Node != NULL ? Tty->Node->Inode : NULL, Flags);
+    if (File == NULL)
+    {
+        TmLinuxTtyDereference(Tty);
+        return -TM_ENOMEM;
+    }
+    if (!NT_SUCCESS(TmfsAllocateFd(File, Flags & TM_O_CLOEXEC, &Fd)))
+    {
+        TmfsCloseFile(File);
+        return -TM_EMFILE;
+    }
+    if (!(Flags & TM_O_NOCTTY) && Leader && Session != 0)
+    {
+        PTM_TTY Current = TmLinuxTtyFind(NULL, Session);
+
+        if (Current != NULL)
+        {
+            TmLinuxTtyDereference(Current);     /* already has one */
+        }
+        else
+        {
+            ExAcquireFastMutex(&Tty->Lock);
+            if (Tty->Session == 0 && Tty->MasterOpen)
+            {
+                Tty->Session = Session;
+                Tty->Foreground = Group;
+            }
+            ExReleaseFastMutex(&Tty->Lock);
+        }
+    }
+    return (LONG_PTR)Fd;
+}
+
 /* open("/dev/pts/N") */
 LONG_PTR
 TmLinuxTtyOpenIndex(
@@ -907,8 +995,6 @@ TmLinuxTtyOpenIndex(
 {
     PLIST_ENTRY Entry;
     PTM_TTY Tty = NULL;
-    PTMFS_FILE File;
-    ULONG Fd;
 
     ExAcquireFastMutex(&TmLinuxTtyListLock);
     for (Entry = TmLinuxTtyList.Flink; Entry != &TmLinuxTtyList; Entry = Entry->Flink)
@@ -927,18 +1013,7 @@ TmLinuxTtyOpenIndex(
     {
         return -TM_ENXIO;
     }
-    File = TmLinuxCreateTtyFile(Tty, Tty->Node != NULL ? Tty->Node->Inode : NULL, Flags);
-    if (File == NULL)
-    {
-        TmLinuxTtyDereference(Tty);
-        return -TM_ENOMEM;
-    }
-    if (!NT_SUCCESS(TmfsAllocateFd(File, Flags & TM_O_CLOEXEC, &Fd)))
-    {
-        TmfsCloseFile(File);
-        return -TM_EMFILE;
-    }
-    return (LONG_PTR)Fd;
+    return TmLinuxTtyOpenSlave(Tty, Flags);
 }
 
 /* The path of a terminal, for /proc/<pid>/fd/N */
@@ -952,12 +1027,30 @@ TmLinuxTtyName(
     Name[Size - 1] = '\0';
 }
 
+/* A slave file was made (TmLinuxCreateTtyFile) */
+VOID
+TmLinuxTtySlaveOpened(
+    _In_ PVOID Terminal)
+{
+    PTM_TTY Tty = Terminal;
+
+    InterlockedIncrement(&Tty->Slaves);
+    Tty->SlaveOpened = TRUE;
+}
+
 /* Last close of an open file on the terminal */
 VOID
 TmLinuxTtyFileClosed(
     _In_ PVOID Terminal)
 {
-    TmLinuxTtyDereference(Terminal);
+    PTM_TTY Tty = Terminal;
+
+    if (InterlockedDecrement(&Tty->Slaves) == 0)
+    {
+        /* A /dev/ptmx master reading now gets -EIO */
+        KeSetEvent(&Tty->OutputReady, IO_NO_INCREMENT, FALSE);
+    }
+    TmLinuxTtyDereference(Tty);
 }
 
 ULONG
@@ -1440,4 +1533,219 @@ TmLinuxTtyIoctl(
         }
     }
     return Result;
+}
+
+/* /dev/ptmx: a terminal whose master is a Linux program ***********************/
+
+/* open("/dev/ptmx") (posix_openpt) */
+LONG_PTR
+TmLinuxPtmxOpen(
+    _In_ ULONG Flags)
+{
+    PVOID Terminal;
+    PTM_TTY Tty;
+    PTMFS_FILE File;
+    ULONG Fd;
+
+    if (!NT_SUCCESS(TmLinuxTtyMasterCreate(&Terminal)))
+    {
+        return -TM_ENOMEM;
+    }
+    Tty = Terminal;
+    /* No NT front end: Linux processes started from the NT side never get it */
+    Tty->CreatorPid = (HANDLE)(LONG_PTR)-1;
+    Tty->Locked = TRUE;
+    File = TmLinuxCreateSpecialFile(TM_SPECIAL_PTMX, Tty, Flags, TMFS_FILE_CHARDEV);
+    if (File == NULL)
+    {
+        TmLinuxTtyMasterClose(Tty);
+        return -TM_ENOMEM;
+    }
+    /* fstat: character device 5:2, as /dev/ptmx */
+    File->Inode->DevType = TMFS_DEV_PTMX;
+    File->Inode->Rdev = 0x502;
+    File->Inode->Mode = 0666;
+    if (!NT_SUCCESS(TmfsAllocateFd(File, Flags & TM_O_CLOEXEC, &Fd)))
+    {
+        TmfsCloseFile(File);
+        return -TM_EMFILE;
+    }
+    return (LONG_PTR)Fd;
+}
+
+/* Last close of the master: hang up (TmLinuxTtyMasterClose) */
+VOID
+TmLinuxPtmxClosed(
+    _In_ PVOID Terminal)
+{
+    TmLinuxTtyMasterClose(Terminal);
+}
+
+/* read() on the master: what the slave side wrote, after output processing */
+LONG_PTR
+TmLinuxPtmxRead(
+    _In_ PTMFS_FILE File,
+    _Out_writes_bytes_(Length) PVOID UserBuffer,
+    _In_ SIZE_T Length)
+{
+    PTM_TTY Tty = File->SpecialContext;
+    UCHAR Buffer[1024];
+    ULONG Done = 0;
+
+    if (Length == 0)
+    {
+        return 0;
+    }
+    for (;;)
+    {
+        TmLinuxTtyMasterRead(Tty, Buffer, (ULONG)min(Length, sizeof(Buffer)),
+                             (File->Flags & TM_O_NONBLOCK) ? 0 : 100, &Done);
+        if (Done != 0)
+        {
+            break;
+        }
+        /* Nothing to read and no slave left: -EIO, as on Linux */
+        if (Tty->SlaveOpened && Tty->Slaves == 0)
+        {
+            return -TM_EIO;
+        }
+        if (File->Flags & TM_O_NONBLOCK)
+        {
+            return -TM_EAGAIN;
+        }
+        if (TmLinuxSignalPendingForCurrent())
+        {
+            return -TM_ERESTARTSYS;
+        }
+    }
+    return TmLinuxCopyToUser(UserBuffer, Buffer, Done, 1) == 0 ? (LONG_PTR)Done : -TM_EFAULT;
+}
+
+/* write() on the master: keys for the slave side, through the line discipline */
+LONG_PTR
+TmLinuxPtmxWrite(
+    _In_ PTMFS_FILE File,
+    _In_reads_bytes_(Length) PVOID UserBuffer,
+    _In_ SIZE_T Length)
+{
+    UCHAR Buffer[1024];
+    SIZE_T Done = 0;
+
+    while (Done < Length)
+    {
+        ULONG Part = (ULONG)min(Length - Done, sizeof(Buffer));
+
+        if (TmLinuxCopyFromUser(Buffer, (PUCHAR)UserBuffer + Done, Part, 1) != 0)
+        {
+            return (Done != 0) ? (LONG_PTR)Done : -TM_EFAULT;
+        }
+        TmLinuxTtyMasterWrite(File->SpecialContext, Buffer, Part);
+        Done += Part;
+    }
+    return (LONG_PTR)Done;
+}
+
+ULONG
+TmLinuxPtmxPollEvents(
+    _In_ PTMFS_FILE File)
+{
+    PTM_TTY Tty = File->SpecialContext;
+    ULONG Events = TM_POLLOUT;
+
+    ExAcquireFastMutex(&Tty->Lock);
+    if (Tty->OutputCount != 0)
+    {
+        Events |= TM_POLLIN;
+    }
+    ExReleaseFastMutex(&Tty->Lock);
+    if (Tty->SlaveOpened && Tty->Slaves == 0)
+    {
+        Events |= TM_POLLHUP;
+    }
+    return Events;
+}
+
+LONG_PTR
+TmLinuxPtmxIoctl(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Request,
+    _In_ PVOID Argument)
+{
+    PTM_TTY Tty = File->SpecialContext;
+    LONG Value;
+    USHORT Size[4];
+    TM_TERMIOS Termios;
+    BOOLEAN Changed;
+
+    switch (Request)
+    {
+        case TM_TIOCGPTN:
+            Value = (LONG)Tty->Index;
+            return TmLinuxCopyToUser(Argument, &Value, sizeof(Value), 1);
+        case TM_TIOCSPTLCK:
+            if (TmLinuxCopyFromUser(&Value, Argument, sizeof(Value), 1) != 0)
+            {
+                return -TM_EFAULT;
+            }
+            Tty->Locked = (Value != 0);
+            return 0;
+        case TM_TIOCGPTLCK:
+            Value = Tty->Locked ? 1 : 0;
+            return TmLinuxCopyToUser(Argument, &Value, sizeof(Value), 1);
+        case TM_TIOCGPTPEER:
+            /* The slave, opened through the master (no path lookup) */
+            InterlockedIncrement(&Tty->RefCount);
+            return TmLinuxTtyOpenSlave(Tty, (ULONG)(ULONG_PTR)Argument);
+        case TM_TIOCGWINSZ:
+            ExAcquireFastMutex(&Tty->Lock);
+            RtlCopyMemory(Size, Tty->Winsize, sizeof(Size));
+            ExReleaseFastMutex(&Tty->Lock);
+            return TmLinuxCopyToUser(Argument, Size, sizeof(Size), 1);
+        case TM_TIOCSWINSZ:
+            if (TmLinuxCopyFromUser(Size, Argument, sizeof(Size), 1) != 0)
+            {
+                return -TM_EFAULT;
+            }
+            ExAcquireFastMutex(&Tty->Lock);
+            Changed = (RtlCompareMemory(Tty->Winsize, Size, sizeof(Size)) != sizeof(Size));
+            RtlCopyMemory(Tty->Winsize, Size, sizeof(Size));
+            ExReleaseFastMutex(&Tty->Lock);
+            if (Changed)
+            {
+                TmLinuxTtySignalForeground(Tty, TM_SIGWINCH);
+            }
+            return 0;
+        case TM_FIONREAD:
+            ExAcquireFastMutex(&Tty->Lock);
+            Value = (LONG)Tty->OutputCount;
+            ExReleaseFastMutex(&Tty->Lock);
+            return TmLinuxCopyToUser(Argument, &Value, sizeof(Value), 1);
+        case TM_TCGETS:
+            ExAcquireFastMutex(&Tty->Lock);
+            Termios = Tty->Termios;
+            ExReleaseFastMutex(&Tty->Lock);
+            return TmLinuxCopyToUser(Argument, &Termios, sizeof(Termios), 1);
+        case TM_TCSETS:
+        case TM_TCSETSW:
+        case TM_TCSETSF:
+            /* The pair shares one set of settings here (Linux keeps a
+             * separate, mostly unused, set for the master) */
+            if (TmLinuxCopyFromUser(&Termios, Argument, sizeof(Termios), 1) != 0)
+            {
+                return -TM_EFAULT;
+            }
+            ExAcquireFastMutex(&Tty->Lock);
+            Tty->Termios = Termios;
+            ExReleaseFastMutex(&Tty->Lock);
+            return 0;
+        case TM_TIOCPKT:
+            /* Packet mode is not implemented; turning it off is fine */
+            if (TmLinuxCopyFromUser(&Value, Argument, sizeof(Value), 1) != 0)
+            {
+                return -TM_EFAULT;
+            }
+            return (Value == 0) ? 0 : -TM_EINVAL;
+        default:
+            return -TM_ENOTTY;
+    }
 }

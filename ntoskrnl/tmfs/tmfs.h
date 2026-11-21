@@ -40,7 +40,8 @@ typedef enum _TMFS_DEV_TYPE {
     TMFS_DEV_PTMX = 4,      /* PTY master multiplexer */
     TMFS_DEV_PTS = 5,       /* PTY slave */
     TMFS_DEV_TMINIT = 6,    /* /dev/tminit: TimeOS init control (tmabi_init.c) */
-    TMFS_DEV_DYNLINK = 7
+    TMFS_DEV_DYNLINK = 7,
+    TMFS_DEV_NODRIVER = 8   /* made by mknod for a device number with no driver: open gives -ENXIO */
 } TMFS_DEV_TYPE;
 
 #define TMFS_DEV_GENERATED  0x80
@@ -277,9 +278,24 @@ struct _TMFS_INODE {
      * name of the same inode is saved as a hard link. */
     ULONG StoreWalk;
     ULONG StoreEntry;
+
+    /* NT drives (tmfs_host.c): Host marks an entry of a drive;
+     * HostRootPath ("\??\X:") the folder that is a drive's root;
+     * HostDrives /mnt and /Devices/Storage (a miss looks for new drives);
+     * HostSeen the last directory listing that saw it; HostOpens how many
+     * open files hold its data; HostSize its size on the drive. */
+    BOOLEAN Host;
+    BOOLEAN HostDrives;
+    PWCHAR HostRootPath;
+    ULONG HostSeen;
+    LONG HostOpens;
+    ULONG64 HostSize;
     
     /* For device files */
     TMFS_DEV_TYPE DevType;
+    /* Device number of a node made by mknod (Linux st_rdev encoding); 0 for
+     * the nodes TMFS makes itself */
+    ULONG64 Rdev;
     
     /* For symlinks */
     PCHAR SymlinkTarget;
@@ -437,6 +453,31 @@ NTSTATUS TmfsPipeToPipe(
 VOID TmfsClosePipeEnd(
     _In_ PTMFS_FILE File);
 
+NTSTATUS TmfsOpenFifo(
+    _Inout_ PTMFS_FILE File,
+    _In_ ULONG Flags);
+
+/* NT drives as /Devices/Storage/<label> and /mnt/<letter> (tmfs_host.c) */
+BOOLEAN TmfsIsHost(_In_opt_ PTMFS_DENTRY Dentry);
+PTMFS_DENTRY TmfsLookupCachedDentry(_In_ PTMFS_DENTRY Parent, _In_ PCHAR Name, _In_ ULONG NameLength);
+PTMFS_DENTRY TmfsHostLookup(_In_ PTMFS_DENTRY Parent, _In_ PCSTR Name, _In_ ULONG Length);
+VOID TmfsHostSyncDirectory(_In_ PTMFS_DENTRY Directory);
+NTSTATUS TmfsHostOpen(_In_ PTMFS_DENTRY Dentry);
+VOID TmfsHostClose(_In_ PTMFS_FILE File);
+NTSTATUS TmfsHostSync(_In_ PTMFS_DENTRY Dentry);
+NTSTATUS TmfsHostCreate(_In_ PTMFS_DENTRY Parent, _In_ PCSTR Name, _In_ ULONG Length, _In_ BOOLEAN Directory);
+NTSTATUS TmfsHostRemove(_In_ PTMFS_DENTRY Child);
+NTSTATUS TmfsHostRename(_In_ PTMFS_DENTRY Child, _In_ PTMFS_DENTRY NewParent, _In_ PCSTR NewName,
+                        _In_ ULONG NewLength);
+NTSTATUS TmfsHostSetTimes(_In_ PTMFS_DENTRY Dentry, _In_ LONG64 AccessUnix, _In_ LONG64 WriteUnix);
+VOID TmfsHostScanDrives(VOID);
+VOID TmfsHostMissedDrive(VOID);
+ULONG TmfsHostFsMagic(_In_ PTMFS_DENTRY Dentry);
+
+/* Device type for a Linux device number (st_rdev encoding), as mknod makes it */
+TMFS_DEV_TYPE TmfsDevTypeFromRdev(
+    _In_ ULONG64 Rdev);
+
 /* Filesystem globals */
 extern PTMFS_SUPERBLOCK TmfsGlobalSuperblock;
 
@@ -522,6 +563,14 @@ VOID TmfsReferenceFile(
 
 NTSTATUS TmfsFdTableCreate(_Out_ PVOID *Table);
 PTMFS_FILE TmfsFdTableGetFile(_In_opt_ PVOID Table, _In_ ULONG Fd);
+ULONG TmfsFdTableCapacity(_In_opt_ PVOID Table);
+
+/* Most descriptors a table can grow to (Linux /proc/sys/fs/nr_open) */
+#define TMFS_FD_NR_OPEN 65536
+/* The current process's limit on descriptor numbers (RLIMIT_NOFILE soft
+ * limit), set by the Linux personality; without it, TMFS_FD_NR_OPEN */
+typedef ULONG (NTAPI *PTMFS_FD_LIMIT_HOOK)(VOID);
+extern PTMFS_FD_LIMIT_HOOK TmfsFdLimitHook;
 NTSTATUS TmfsFdTableClone(_In_ PVOID Source, _Out_ PVOID *Table);
 VOID TmfsFdTableDestroy(_In_opt_ PVOID Table);
 VOID TmfsFdTableCloseOnExec(_In_opt_ PVOID Table);
@@ -728,6 +777,9 @@ typedef VOID (NTAPI *PTMFS_FILE_FINAL_HOOK)(_In_ PTMFS_FILE File);
 extern PTMFS_FD_RELEASE_HOOK TmfsFdReleaseHook;
 extern PTMFS_FILE_FINAL_HOOK TmfsFileFinalHook;
 extern PTMFS_FILE_FINAL_HOOK TmfsNotifyCloseHook;
+/* Called at the last close of a file that was opened for writing on a
+ * generated /proc file (DevType != 0), e.g. /proc/sys/kernel/hostname */
+extern PTMFS_FILE_FINAL_HOOK TmfsGeneratedWriteHook;
 
 #define TMFS_LOOKUP_NOFOLLOW    0x00000001  /* do not follow a symbolic link as the last component */
 

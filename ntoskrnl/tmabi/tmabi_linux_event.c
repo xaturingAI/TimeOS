@@ -258,6 +258,7 @@ TmLinuxCreateTtyFile(
     {
         return NULL;
     }
+    TmLinuxTtySlaveOpened(Terminal);
     if (NodeInode != NULL)
     {
         /* fstat() of the descriptor and stat("/dev/pts/N") give the same
@@ -1111,6 +1112,12 @@ TmLinuxFilePollEvents(
         case TM_SPECIAL_TTY:
             return TmLinuxTtyPollEvents(File->SpecialContext);
 
+        case TM_SPECIAL_PTMX:
+            return TmLinuxPtmxPollEvents(File);
+
+        case TM_SPECIAL_PIDFD:
+            return TmLinuxPidfdPoll(File);
+
         case TM_SPECIAL_INOTIFY:
             return TmLinuxInotifyPoll(File);
 
@@ -1142,6 +1149,8 @@ TmLinuxSpecialRead(
             return TmLinuxEventfdTransfer(File, UserBuffer, Length, FALSE);
         case TM_SPECIAL_TTY:
             return TmLinuxTtyRead(File, UserBuffer, Length);
+        case TM_SPECIAL_PTMX:
+            return TmLinuxPtmxRead(File, UserBuffer, Length);
         case TM_SPECIAL_INOTIFY:
             return TmLinuxInotifyRead(File, UserBuffer, Length);
         default:
@@ -1171,6 +1180,10 @@ TmLinuxSpecialWrite(
     if (File->SpecialType == TM_SPECIAL_TTY)
     {
         return TmLinuxTtyWrite(File, UserBuffer, Length);
+    }
+    if (File->SpecialType == TM_SPECIAL_PTMX)
+    {
+        return TmLinuxPtmxWrite(File, UserBuffer, Length);
     }
     return -TM_EINVAL;
 }
@@ -1215,6 +1228,14 @@ TmLinuxSpecialClose(
 
         case TM_SPECIAL_TTY:
             TmLinuxTtyFileClosed(Context);
+            break;
+
+        case TM_SPECIAL_PTMX:
+            TmLinuxPtmxClosed(Context);
+            break;
+
+        case TM_SPECIAL_PIDFD:
+            TmLinuxPidfdClosed(Context);
             break;
 
         case TM_SPECIAL_INOTIFY:

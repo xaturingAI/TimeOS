@@ -27,7 +27,11 @@
 # (bind mounts, tmpfs, proc, umount2, chroot, pivot_root, mount namespaces;
 # reference: unshare -r -m -p -f on Linux), l21procsys (/proc/meminfo, cpuinfo,
 # stat, uptime, loadavg, filesystems, /sys/devices/system/cpu), l22seccomp (seccomp
-# filters, strict mode, inheritance), l8 (dynamic linking with musl: a PIE
+# filters, strict mode, inheritance), l23fifo (mknod, named pipes),
+# l24sysctl (/proc/sys, host name), l25fds (many descriptors, RLIMIT_NOFILE),
+# l26pty (/dev/ptmx pseudo terminals), l27syslog (dmesg),
+# l28capsmlock (capget/capset, mlock), l29execmmsg (execveat, sendmmsg/recvmmsg),
+# l30pidfd (process file descriptors), l31shm (System V shared memory), l8 (dynamic linking with musl: a PIE
 # program, shared libraries, dlopen, and the busybox shell test again with a
 # dynamically linked busybox; needs musl-gcc), then the
 # busybox cases. The busybox shell test (bb_test.sh, run by bb_run.c) uses
@@ -105,6 +109,24 @@ gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -o "$OUT/disk/l21procsys.exe" "$HERE/l21_procsys.c"
 gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -o "$OUT/disk/l22seccomp.exe" "$HERE/l22_seccomp.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l23fifo.exe" "$HERE/l23_fifo.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l24sysctl.exe" "$HERE/l24_sysctl.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l25fds.exe" "$HERE/l25_fds.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l26pty.exe" "$HERE/l26_pty.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l27syslog.exe" "$HERE/l27_syslog.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l28capsmlock.exe" "$HERE/l28_caps_mlock.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l29execmmsg.exe" "$HERE/l29_exec_mmsg.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l30pidfd.exe" "$HERE/l30_pidfd.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l31shm.exe" "$HERE/l31_shm.c"
 # dynamic linking (musl); the dynamic busybox is built once and kept in $OUT/l8
 if command -v musl-gcc >/dev/null; then
     "$HERE/build_l8.sh" "$OUT/l8" $DYNBUSYBOX
@@ -219,7 +241,7 @@ fi
 echo "dynamic busybox shell test: $(grep -ac 'BBD ok ' "$OUT/tests.log") ok," \
      "$(grep -ac 'BBD FAIL ' "$OUT/tests.log") failed," \
      "$(grep -a 'BBD DONE' "$OUT/tests.log" | sed 's/.*BBD DONE/summary:/' || true)"
-CASES="l0 l2fork l3exec l4signal l5threads l5pthread l6spawn l7mmap l9sys l10memfd l11locks l12at l13fixes l14more l15gaps l16unix l17calls l18mount l21procsys l22seccomp bbrun pkgrun"
+CASES="l0 l2fork l3exec l4signal l5threads l5pthread l6spawn l7mmap l9sys l10memfd l11locks l12at l13fixes l14more l15gaps l16unix l17calls l18mount l21procsys l22seccomp l23fifo l24sysctl l25fds l26pty l27syslog l28capsmlock l29execmmsg l30pidfd l31shm bbrun pkgrun"
 A1="$(grep -a 'L9 ATRANDOM' "$OUT/tests.log" | sed -n 1p | sed 's/.*L9 ATRANDOM //' | tr -d '\r')"
 A2="$(grep -a 'L9 ATRANDOM' "$OUT/tests.log" | sed -n 2p | sed 's/.*L9 ATRANDOM //' | tr -d '\r')"
 if [ -n "$A1" ] && [ -n "$A2" ] && [ "$A1" != "$A2" ] && [ "$A1" != 00000000000000000000000000000000 ]; then

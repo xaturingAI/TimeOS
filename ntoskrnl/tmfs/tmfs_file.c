@@ -12,6 +12,7 @@
 PTMFS_OPEN_REFRESH_HOOK TmfsOpenRefreshHook;
 PTMFS_FILE_FINAL_HOOK TmfsFileFinalHook;
 PTMFS_FILE_FINAL_HOOK TmfsNotifyCloseHook;
+PTMFS_FILE_FINAL_HOOK TmfsGeneratedWriteHook;
 
 #include <debug.h>
 
@@ -32,6 +33,47 @@ TmfsOpenFile(
     {
         return STATUS_INVALID_PARAMETER;
     }
+
+    /* A FIFO is opened as one or both ends of a pipe (fifo(7)); O_PATH
+     * (010000000) only names it and must not wait for a partner */
+    if (Dentry->Inode->FileType == TMFS_FILE_FIFO)
+    {
+        NTSTATUS Status;
+
+        /* TmfsCloseFile frees pipe-end files with 'FpmT', others with
+         * 'FfmT'; an O_PATH file is not a pipe end */
+        NewFile = ExAllocatePoolWithTag(NonPagedPool, sizeof(TMFS_FILE),
+                                        (Flags & 010000000) ? 'FfmT' : 'FpmT');
+        if (NewFile == NULL)
+        {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(NewFile, sizeof(TMFS_FILE));
+        NewFile->Inode = TmfsReferenceInode(Dentry->Inode);
+        NewFile->Dentry = TmfsReferenceDentry(Dentry);
+        NewFile->Flags = Flags;
+        NewFile->RefCount = 1;
+        if (!(Flags & 010000000))
+        {
+            Status = TmfsOpenFifo(NewFile, Flags);
+            if (!NT_SUCCESS(Status))
+            {
+                TmfsDereferenceInode(NewFile->Inode);
+                TmfsDereferenceDentry(NewFile->Dentry);
+                ExFreePoolWithTag(NewFile, 'FpmT');
+                return Status;
+            }
+        }
+        *File = NewFile;
+        return STATUS_SUCCESS;
+    }
+
+    /* A device node with no driver behind its number (mknod): -ENXIO */
+    if ((Dentry->Inode->FileType == TMFS_FILE_CHARDEV || Dentry->Inode->FileType == TMFS_FILE_BLOCKDEV) &&
+        Dentry->Inode->DevType == TMFS_DEV_NODRIVER)
+    {
+        return STATUS_NO_SUCH_DEVICE;
+    }
     
     /* Check if it's a regular file or device */
     if (Dentry->Inode->FileType != TMFS_FILE_REGULAR &&
@@ -42,6 +84,17 @@ TmfsOpenFile(
         return STATUS_INVALID_PARAMETER;
     }
     
+    /* A file of an NT drive: its data is read in (tmfs_host.c) */
+    if (Dentry->Inode->FileType == TMFS_FILE_REGULAR && Dentry->Inode->Host)
+    {
+        NTSTATUS Status = TmfsHostOpen(Dentry);
+
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
     if (Dentry->Inode->FileType == TMFS_FILE_REGULAR && Dentry->Inode->DevType != 0 &&
         TmfsOpenRefreshHook != NULL)
     {
@@ -67,6 +120,10 @@ TmfsOpenFile(
     if (NewFile == NULL)
     {
         DPRINT1("TMFS: Failed to allocate file structure\n");
+        if (Dentry->Inode->FileType == TMFS_FILE_REGULAR && Dentry->Inode->Host)
+        {
+            Dentry->Inode->HostOpens--;
+        }
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     
@@ -147,6 +204,11 @@ TmfsCloseFile(
     {
         TmfsFileFinalHook(File);
     }
+    if (TmfsGeneratedWriteHook != NULL && (File->Flags & 3) != 0 && File->Inode != NULL &&
+        File->Inode->FileType == TMFS_FILE_REGULAR && File->Inode->DevType != 0)
+    {
+        TmfsGeneratedWriteHook(File);
+    }
     
     if (File->IsPipeReadEnd || File->IsPipeWriteEnd)
     {
@@ -157,6 +219,13 @@ TmfsCloseFile(
     if (File->IsPtyMaster || File->IsPtySlave)
     {
         TmfsClosePty(File);
+    }
+
+    /* A file of an NT drive: written back, its data dropped with the last opener */
+    if (File->Inode != NULL && File->Inode->Host && File->Inode->FileType == TMFS_FILE_REGULAR &&
+        File->SpecialType == 0)
+    {
+        TmfsHostClose(File);
     }
 
     /* Personality-owned object (epoll, timerfd, signalfd, socket) */

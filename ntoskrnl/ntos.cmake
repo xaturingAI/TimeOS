@@ -609,7 +609,8 @@ if(ENABLE_TMFS)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_xattr.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_pty.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_inode_ops.c
-        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_store.c)
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_store.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmfs/tmfs_host.c)
     add_definitions(-DENABLE_TMFS)
     if(ENABLE_TM_PERSIST)
         add_definitions(-DENABLE_TM_PERSIST)
@@ -641,6 +642,11 @@ if(ENABLE_TM_LINUX_ABI)
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_proc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_procsys.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_seccomp.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_sysctl.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_klog.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_caps.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_pidfd.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_shm.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/tmabi/tmabi_linux_tty.c)
     add_definitions(-DENABLE_TM_LINUX_ABI)
     if(ENABLE_TM_LINUX_VDSO)

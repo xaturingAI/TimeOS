@@ -45,6 +45,8 @@
 #define TM_S_IFREG                  0100000
 #define TM_S_IFDIR                  0040000
 #define TM_S_IFIFO                  0010000
+#define TM_S_IFCHR                  0020000
+#define TM_S_IFBLK                  0060000
 
 /* On disk, little-endian. */
 typedef struct _TM_STORE_HEADER
@@ -480,6 +482,12 @@ TmStoreAddEntry(
     {
         return TM_STORE_NONE;
     }
+    /* Made at every boot and not changed since (TmfsStoreMarkBootContent,
+     * /mnt/<letter> links of tmfs_host.c) */
+    if (Inode->FileType != TMFS_FILE_REGULAR && Inode->StoreSkip)
+    {
+        return TM_STORE_NONE;
+    }
     RtlZeroMemory(&Entry, sizeof(Entry));
     Entry.Parent = Parent;
     Entry.LinkTo = TM_STORE_NONE;
@@ -541,8 +549,18 @@ TmStoreAddEntry(
             ExReleaseFastMutex(&Inode->Lock);
             NewInode = TRUE;
             break;
+        case TMFS_FILE_CHARDEV:
+        case TMFS_FILE_BLOCKDEV:
+            /* Nodes made by mknod (a chroot's /dev, for example) are kept,
+             * with their number in Size; TMFS's own (/dev) are made at boot */
+            if (Inode->Rdev == 0)
+            {
+                return TM_STORE_NONE;
+            }
+            Entry.Mode = (Inode->FileType == TMFS_FILE_CHARDEV) ? TM_S_IFCHR : TM_S_IFBLK;
+            Entry.Size = Inode->Rdev;
+            break;
         default:
-            /* Device nodes live in /dev, which is made at boot */
             return TM_STORE_NONE;
     }
 
@@ -1357,6 +1375,8 @@ TmStoreApply(
                 /* Fall through */
             case TM_S_IFIFO:
             case TM_S_IFSOCK:
+            case TM_S_IFCHR:
+            case TM_S_IFBLK:
                 if (!NT_SUCCESS(TmfsCreateFile(Parent, Name, Entry->NameLength, Entry->Mode & 07777, &Dentry)))
                 {
                     Skipped++;
@@ -1372,7 +1392,13 @@ TmStoreApply(
                 {
                     Inode->FileType = TMFS_FILE_SOCKET;
                 }
-                else
+                else if (Type == TM_S_IFCHR || Type == TM_S_IFBLK)
+                {
+                    Inode->FileType = (Type == TM_S_IFCHR) ? TMFS_FILE_CHARDEV : TMFS_FILE_BLOCKDEV;
+                    Inode->Rdev = Entry->Size;
+                    Inode->DevType = (Type == TM_S_IFCHR) ? TmfsDevTypeFromRdev(Entry->Size) : TMFS_DEV_NODRIVER;
+                }
+                else if (Type == TM_S_IFREG)
                 {
                     NTSTATUS Status = TmStoreLoadData(Inode, Entry);
 
