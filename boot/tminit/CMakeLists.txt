@@ -151,6 +151,15 @@ foreach(_tm_archive ${TM_LINUXBASE_ARCHIVES})
     get_filename_component(_tm_archive_dir "${_tm_archive}" DIRECTORY)
     add_cd_file(FILE "${_tm_archive}" DESTINATION reactos/TimeOS/linux/packages FOR all)
     file(GLOB _tm_archive_sources "${_tm_archive_dir}/*.tar.*" "${_tm_archive_dir}/*.tgz")
+    if(EXISTS "${_tm_archive_dir}/SOURCES.txt")
+        # A package of unchanged upstream binaries (LinuxBase alpine): its
+        # SOURCES.txt says where the upstream sources are; they are not bundled.
+        set(_tm_archive_sources "${_tm_archive_dir}/SOURCES.txt")
+        message(WARNING
+            "TM_LINUXBASE_ARCHIVES: ${_tm_archive_name} ships upstream binaries without their "
+            "sources (see ${_tm_archive_dir}/SOURCES.txt). Fine for your own testing; an image "
+            "that is passed on must carry the sources too.")
+    endif()
     if(NOT _tm_archive_sources)
         message(FATAL_ERROR
             "TM_LINUXBASE_ARCHIVES: no source archive next to ${_tm_archive}; "

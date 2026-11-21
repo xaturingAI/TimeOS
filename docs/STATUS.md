@@ -1,6 +1,33 @@
 # TimeOS Status
 
-## Current status (2026-11-21, latest): terminal speed
+## Current status (2026-11-21, latest): Alpine and apk in the image
+
+**Problem (owner report):** booting the ISO, `apk` did not exist. Alpine was
+only put in by the test harness, never into the image.
+
+**Done**
+- LinuxBase package `alpine` (`LinuxBase/build.sh alpine`, then add
+  `alpine.cpio` to `TM_LINUXBASE_ARCHIVES`): the unchanged Alpine 3.24.4
+  minirootfs and apk-tools-static 3.0.9 plus two commands:
+  - `alpine` unpacks the root to `/alpine` on first use, binds `/dev`,
+    `/proc`, `/sys`, `/tmp` into it, copies `/etc/resolv.conf`, and opens a
+    shell there (or runs `alpine CMD ...`).
+  - `apk ...` runs Alpine's apk in that root.
+- `boot/tminit/CMakeLists.txt` accepts a `SOURCES.txt` (where the upstream
+  sources are) in place of bundled sources, with a warning that an image
+  passed on must carry them.
+
+**Verified** (`tests/alpine/run.sh`, QEMU virtio-net, real internet): 7/7.
+First-use unpack, `apk update` from https://dl-cdn.alpinelinux.org (first
+HTTPS test), `apk add htop`, run htop inside the root, `apk info`,
+`apk del`. Full suite PASS on rerun. The first run failed twice on timing
+races (terminal `jobs` before the background read stopped; the l9
+membarrier rseq "at once" check); both passed on the rerun.
+
+**Not yet:** pacman/apt (glibc roots, untested); packages run inside
+`/alpine` (via `alpine`), not from the TimeOS root's PATH.
+
+## Earlier (2026-11-21): terminal speed
 
 **Problem (owner report):** in a GNOME Boxes VM with 10 GB, the TimeOS
 terminal took seconds to show a typed letter or a backspace.

@@ -47,7 +47,8 @@ KH="$SRC/kernel-headers"
 rm -rf "$KH"
 mkdir -p "$KH"
 for d in linux asm asm-generic mtd; do ln -s "/usr/include/$d" "$KH/$d"; done
-export SRC WORK STAGE
+APP_DIR="$APP"
+export SRC WORK STAGE APP_DIR
 export CC="musl-gcc -isystem $KH"
 export JOBS="$(nproc)"
 export SOURCE_DATE_EPOCH=1700000000
