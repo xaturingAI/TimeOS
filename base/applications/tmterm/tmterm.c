@@ -19,7 +19,14 @@
  *   tmterm                      your login shell: the shell field of your
  *                               /etc/passwd entry (as on Linux: change it
  *                               there, or with chsh, to use bash, zsh, fish,
- *                               ...); /bin/sh if that file is not executable
+ *                               ...); /bin/sh if that file is not executable.
+ *                               It starts as a login shell (-l, so
+ *                               /etc/profile runs) in the Linux folder that
+ *                               matches tmterm's current directory: X:\a\b
+ *                               is /mnt/x/a/b (a link to the drive under
+ *                               /Devices/Storage). If that folder does not
+ *                               exist, in $HOME. cmd.exe started with no
+ *                               arguments in a console runs tmterm.
  *   tmterm PROGRAM [ARGS...]    PROGRAM is an NT path to a Linux ELF program
  *   tmterm --script FILE [PROGRAM [ARGS...]]
  *       No console: the lines of FILE are typed into the terminal and what
@@ -28,19 +35,25 @@
  *       DEL, what Backspace sends), "@wait N"
  *       waits N milliseconds, a line ending in "\" is sent without Enter.
  *       Used by tests/linux-abi (no keyboard there).
- * Exit code: that of the Linux program, or 2 if it could not be started.
+ * Exit code: that of the Linux program (0-255), or TMTERM_NOT_STARTED (1000)
+ * if no terminal or program could be started (cmd.exe then falls back to
+ * the classic prompt).
  */
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 #include <windef.h>
 #include <winbase.h>
 #include <wincon.h>
 #include <winuser.h>
 #include <winioctl.h>
 #include <reactos/drivers/tmfs_ioctl.h>
+
+/* Above any Linux exit status (0-255) */
+#define TMTERM_NOT_STARTED 1000
 
 static HANDLE Device = INVALID_HANDLE_VALUE;
 static HANDLE ConsoleIn, ConsoleOut;
@@ -614,15 +627,59 @@ static void Say(const char *Text)
     }
 }
 
+/*
+ * The Linux folder for an NT directory, quoted for sh inside the double
+ * quotes of the command line: 'X:\a\b' -> '/mnt/x/a/b'. A single quote in
+ * a name becomes '\''. Empty (start in $HOME) for anything else (UNC).
+ */
+static void LinuxStartDirectory(WCHAR *Out, size_t Size)
+{
+    WCHAR Nt[MAX_PATH];
+    size_t o = 0;
+    DWORD n = GetCurrentDirectoryW(MAX_PATH, Nt), i;
+
+    Out[0] = 0;
+    if (n < 3 || n >= MAX_PATH || Nt[1] != L':' || Nt[2] != L'\\' ||
+        !((Nt[0] >= L'A' && Nt[0] <= L'Z') || (Nt[0] >= L'a' && Nt[0] <= L'z')))
+    {
+        return;
+    }
+#define PUT(c) do { if (o + 1 >= Size) { Out[0] = 0; return; } Out[o++] = (c); } while (0)
+    PUT(L'\''); PUT(L'/'); PUT(L'm'); PUT(L'n'); PUT(L't'); PUT(L'/');
+    PUT((WCHAR)towlower(Nt[0]));
+    for (i = 2; i < n; i++)
+    {
+        WCHAR c = Nt[i];
+
+        if (c == L'\\')
+        {
+            if (i + 1 < n) PUT(L'/');   /* no trailing slash */
+            else if (i == 2) PUT(L'/');
+        }
+        else if (c == L'\'')
+        {
+            PUT(L'\''); PUT(L'\\'); PUT(L'\''); PUT(L'\'');
+        }
+        else
+        {
+            PUT(c);
+        }
+    }
+    PUT(L'\'');
+#undef PUT
+    Out[o] = 0;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     static WCHAR CommandLine[2048];
     WCHAR DefaultProgram[MAX_PATH];
+    static WCHAR StartDirectory[MAX_PATH * 5];
     const WCHAR *ScriptPath = NULL;
     STARTUPINFOW Startup;
     PROCESS_INFORMATION Child;
     HANDLE Threads[2] = { NULL, NULL };
-    DWORD OldInMode = 0, Returned, ExitCode = 2;
+    DWORD OldInMode = 0, Returned, ExitCode = TMTERM_NOT_STARTED;
     CONSOLE_SCREEN_BUFFER_INFO Info;
     char Text[160];
     int First = 1, i;
@@ -642,7 +699,7 @@ int wmain(int argc, WCHAR **argv)
             if (wcslen(CommandLine) + wcslen(argv[i]) + 4 >= sizeof(CommandLine) / sizeof(WCHAR))
             {
                 Say("tmterm: command line too long\n");
-                return 2;
+                return TMTERM_NOT_STARTED;
             }
             if (i != First) wcscat(CommandLine, L" ");
             if (wcschr(argv[i], L' ') != NULL)
@@ -666,19 +723,21 @@ int wmain(int argc, WCHAR **argv)
          * it travels inside one quoted argument. */
         if (GetWindowsDirectoryW(DefaultProgram, MAX_PATH - 40) == 0)
         {
-            return 2;
+            return TMTERM_NOT_STARTED;
         }
         wcscat(DefaultProgram, L"\\TimeOS\\linux\\rootbin\\busybox");
         if (GetFileAttributesW(DefaultProgram) == INVALID_FILE_ATTRIBUTES)
         {
             Say("tmterm: this image has no busybox (built without TM_BUSYBOX_BINARY).\n"
                 "Give a Linux program to run: tmterm PROGRAM [ARGS...]\n");
-            return 2;
+            return TMTERM_NOT_STARTED;
         }
+        LinuxStartDirectory(StartDirectory, sizeof(StartDirectory) / sizeof(WCHAR));
         _snwprintf(CommandLine, sizeof(CommandLine) / sizeof(WCHAR) - 1,
                    L"\"%s\" sh -c \"s=$(/bin/busybox awk -F: -v u=$(/bin/busybox id -u) "
                    L"'$3==u{print $7;exit}' /etc/passwd); test -x ${s:-/nonexistent} || s=/bin/sh; "
-                   L"exec $s\"", DefaultProgram);
+                   L"cd %s 2>/dev/null || cd ${HOME:-/root}; exec $s -l\"",
+                   DefaultProgram, StartDirectory[0] ? StartDirectory : L"''");
     }
 
     Device = CreateFileW(TMFS_DEVICE_USER_PATH, GENERIC_READ | GENERIC_WRITE,
@@ -689,7 +748,7 @@ int wmain(int argc, WCHAR **argv)
         _snprintf(Text, sizeof(Text), "tmterm: no terminal from the kernel (error %lu). "
                   "Is the Linux personality built in?\n", GetLastError());
         Say(Text);
-        return 2;
+        return TMTERM_NOT_STARTED;
     }
 
     if (!ScriptMode)
@@ -717,7 +776,7 @@ int wmain(int argc, WCHAR **argv)
         Say(Text);
         if (!ScriptMode) SetConsoleMode(ConsoleIn, OldInMode);
         CloseHandle(Device);
-        return 2;
+        return TMTERM_NOT_STARTED;
     }
     CloseHandle(Child.hThread);
 

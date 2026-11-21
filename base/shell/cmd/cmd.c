@@ -2421,11 +2421,72 @@ static VOID Cleanup(VOID)
 /*
  * main function
  */
+/*
+ * TimeOS: cmd opened by hand (no arguments, a console on both ends) starts
+ * the TimeOS terminal instead (tmterm.exe: the user's Linux login shell, in
+ * the folder cmd was opened in), as the owner asked. Anything else ("cmd /c
+ * ...", "cmd /k", batch files, redirected input or output) is the classic
+ * cmd, so Windows programs and scripts keep working; "cmd /k" opens the
+ * classic prompt by hand. If the terminal cannot start, classic cmd runs.
+ */
+static BOOL
+TimeOSRunTerminal(int argc, INT *ExitCode)
+{
+    WCHAR Program[MAX_PATH], CommandLine[MAX_PATH + 16];
+    STARTUPINFOW Startup;
+    PROCESS_INFORMATION Child;
+    DWORD Mode, Code = 1;
+    UINT Length;
+
+    if (argc != 1 ||
+        !GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &Mode) ||
+        !GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &Mode))
+    {
+        return FALSE;
+    }
+    Length = GetSystemDirectoryW(Program, MAX_PATH - 16);
+    if (Length == 0 || Length >= MAX_PATH - 16)
+    {
+        return FALSE;
+    }
+    wcscat(Program, L"\\tmterm.exe");
+    if (GetFileAttributesW(Program) == INVALID_FILE_ATTRIBUTES)
+    {
+        return FALSE;
+    }
+    _snwprintf(CommandLine, ARRAYSIZE(CommandLine) - 1, L"\"%s\"", Program);
+    CommandLine[ARRAYSIZE(CommandLine) - 1] = 0;
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    /* Same console, same current directory */
+    if (!CreateProcessW(Program, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Child))
+    {
+        return FALSE;
+    }
+    CloseHandle(Child.hThread);
+    WaitForSingleObject(Child.hProcess, INFINITE);
+    GetExitCodeProcess(Child.hProcess, &Code);
+    CloseHandle(Child.hProcess);
+    if (Code == 1000)
+    {
+        /* TMTERM_NOT_STARTED: no terminal or no shell (no Linux
+         * personality): the classic prompt instead */
+        return FALSE;
+    }
+    *ExitCode = (INT)Code;
+    return TRUE;
+}
+
 int _tmain(int argc, const TCHAR *argv[])
 {
     INT nExitCode;
     LPCTSTR pCmdLine;
     TCHAR startPath[MAX_PATH];
+
+    if (TimeOSRunTerminal(argc, &nExitCode))
+    {
+        return nExitCode;
+    }
 
     InitializeCriticalSection(&ChildProcessRunningLock);
     lpOriginalEnvironment = DuplicateEnvironment();
