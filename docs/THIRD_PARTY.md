@@ -165,3 +165,12 @@ for `tmfs_host.c`; the character device numbers of `devices.txt` (1:3, 1:5,
 fifo(7), mknod(2), proc(5) and sethostname(2) manual pages, checked with
 `tests/linux-abi/l23_fifo.c` to `l26_pty.c` on Linux 7.3. No kernel source
 was copied.
+
+## Disk block devices (2026-11-20)
+
+`ntoskrnl/tmfs/tmfs_disk.c`, `tmabi_linux_fs.c` (`TmLinuxDiskIoctl`): values only, no code.
+- Block major 8 and minors 16 per disk: Linux `Documentation/admin-guide/devices.txt` (GPL-2.0 documentation; numbers are an interface).
+- `/proc/partitions` format: proc(5) and the observed output of Linux 7.3 (`cat /proc/partitions`).
+- `/sys/block/<disk>/{dev,size,ro,removable,queue/*}`, `<part>/{start,partition}`: `Documentation/ABI/testing/sysfs-block`.
+- ioctl numbers BLKGETSIZE64 0x80081272, BLKGETSIZE 0x1260, BLKSSZGET 0x1268, BLKROGET 0x125e, BLKRRPART 0x125f, BLKBSZGET 0x80081270, BLKIOMIN 0x1278, BLKIOOPT 0x1279, BLKALIGNOFF 0x127a, BLKPBSZGET 0x127b: UAPI `linux/fs.h`; HDIO_GETGEO 0x0301 and `struct hd_geometry`: UAPI `linux/hdreg.h` (Linux-syscall-note).
+- `tests/disks/make_disk.py`: MBR layout (partition entries at 446, signature at 510) from the public MBR format description.

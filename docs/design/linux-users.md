@@ -3,9 +3,17 @@
 Status: **approved by the owner 2026-11-19**, as proposed, including the
 proposed answers to the questions in section 5 (set-user-ID files have no
 effect, with doas front ends; `S-1-22-1-<uid>` / `S-1-22-2-<gid>` SIDs; uid
-kept in the user's settings, 1000 and up; the order in section 4). Nothing
-here is implemented yet. Work starts after networking steps 1 and 2
-(`linux-net.md`).
+kept in the user's settings, 1000 and up; the order in section 4).
+
+Progress: **step 1 done** (2026-11-20, `ntoskrnl/tmabi/tmabi_linux_creds.c`,
+test `l34_creds.c`). Steps 2 to 6 are open.
+
+**Reference runs as root.** The host has no sudo or doas, but it has
+`newuidmap` and subordinate ids (`/etc/subuid`), so
+`unshare --map-root-user --map-auto` gives root of a user namespace with ids
+0 to 65536 mapped. The credential and capability rules are the same there
+as for real root, so that is the reference for steps 1 to 3. What it cannot
+show (real root over the host's own files, devices) is noted per test.
 
 ## 1. Today
 
@@ -104,9 +112,9 @@ and token in the caller's jail. `doas` (OpenBSD source, logged in
 
 ## 4. Order of work (each step tested on TimeOS and real Linux)
 
-1. Credentials and the id system calls (3.1) with `l12_creds.c`
-   (differential; the reference runs as real root in a throw-away VM or with
-   `sudo`, since user namespaces map a single uid).
+1. Credentials and the id system calls (3.1) with `l34_creds.c`
+   (differential; reference: root of a user namespace with a full id range,
+   see above). **Done.**
 2. Permission checks in TMFS (3.2) with a matrix test (owner, group, other,
    each capability, sticky directories, `EACCES` vs `EPERM`).
 3. Capabilities and `prctl` (3.1).

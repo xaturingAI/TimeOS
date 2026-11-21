@@ -1,6 +1,61 @@
 # TimeOS Status
 
-## Current status (2026-11-20, latest): terminals (cmd -> bash, ptys), NT drives in Linux, the small missing calls, System V shared memory
+## Current status (2026-11-21, latest): System V semaphores and queues, disk devices, user credentials
+
+**Done**
+- System V semaphores and message queues (`tmabi_linux_sysvipc.c`), so the
+  System V family is complete. `SEM_UNDO` is applied when a process exits,
+  before its parent can see the exit. Test `l32_sem_msg.c`: 39/39 on Linux
+  7.3 and on TimeOS.
+- Disk devices (`ntoskrnl/tmfs/tmfs_disk.c`):
+  - NT disks appear as `/dev/sdX` and `/dev/sdXN`.
+  - `/proc/partitions`, `/sys/block`, `/sys/dev/block` and
+    `/sys/class/block` exist.
+  - Size and geometry ioctls work, and so do reads and seeking.
+  - Test `l33_disk.c` via `tests/disks/run.sh` with a 16 MiB MBR disk:
+    27/27 on TimeOS. `fdisk -l` in the survey now passes.
+- Users, step 1 (`tmabi_linux_creds.c`):
+  - Each process has real, effective, saved and filesystem uids and gids,
+    and supplementary groups.
+  - Changing ids follows Linux's rules (`CAP_SETUID`/`CAP_SETGID`), and so
+    do the capability changes on uid changes and at execve.
+  - `PR_SET_KEEPCAPS` works. `/proc/<pid>/status` shows the real ids, and
+    signals report the sender's real uid.
+  - Test `l34_creds.c`: 55/55 on Linux and on TimeOS. `su` to another user
+    in the survey now passes.
+- **Root reference without sudo:** `unshare --map-root-user --map-auto` on
+  the host gives root of a user namespace with ids 0 to 65536. That is the
+  reference for the users work (`docs/design/linux-users.md`).
+- `l17_calls.c`: the setuid-to-another-user check now runs in a child,
+  because as root it really changes the uid (as on Linux).
+- `tests/linux-abi/quick.sh`: `QUICK_DISK=<raw image>` attaches a hard disk
+  (and presses Enter at the CD prompt).
+
+**Results**
+- Full suite: every case passes, including l32 and l34. busybox 158/158
+  (static and dynamic), terminal 22/22, packages 71/71.
+- Survey: 155/161. The 6 left are xz/unxz (busybox build) and hostname -i,
+  ip, ifconfig and ping (netlink and ICMP).
+- `tests/disks/run.sh`: PASS.
+
+**Not done / known gaps**
+- Disks are read-only (open for writing gives `-EACCES`) and are found only
+  at boot (no hotplug or uevents). The disk test has no real-Linux run (that
+  needs a root loop device, which a user namespace cannot make).
+- Nothing checks file permissions yet (users step 2). Set-user-ID files
+  have no effect. Ambient and bounding capability sets are not implemented
+  (step 3). `si_uid` of `SIGCHLD` is still 0 in some paths.
+
+**Next**
+1. Users step 2: permission checks in TMFS (owner, group and other bits,
+   search permission on directories, the `CAP_DAC_*` and `CAP_FOWNER`
+   exceptions, sticky `/tmp`, new files owned by the fsuid). Reference:
+   namespace root over a tmpfs.
+2. Users steps 3 and 4: bounding and ambient capabilities with
+   `PR_CAPBSET_*`; `/etc/passwd` and `/etc/group` made at boot.
+3. Netlink (route) for `ip` and `ifconfig`, then ICMP sockets for ping.
+
+## Earlier (2026-11-20): terminals (cmd -> bash, ptys), NT drives in Linux, the small missing calls, System V shared memory
 
 Owner requests: items 1-3 of the list (small calls, pseudo terminals, SysV
 shared memory); `cmd` opened by hand starts bash in the folder it was opened
