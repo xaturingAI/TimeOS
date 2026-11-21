@@ -61,6 +61,10 @@ TmPidfdReaped(
     Data = Process->AbiProcessData;
     Reaped = (Data == NULL || Data->Reaped);
     TmLinuxSignalUnlockProcessData();
+    if (Reaped && Data == NULL && TmLinuxIsZombie(Process))
+    {
+        Reaped = FALSE;     /* its data is gone, but its parent has not waited */
+    }
     return Reaped;
 }
 

@@ -483,9 +483,11 @@ TmLinuxSendSignalEx(
     Data = Target->AbiProcessData;
     if (Data == NULL || Target->AbiPersonality != TmLinuxSignalPersonality || Data->Reaped)
     {
-        /* Not a Linux process, or one that is gone */
+        /* Not a Linux process, or one that is gone; a zombie whose data is
+         * already freed still takes the signal, with no effect */
         ExReleaseFastMutex(&TmLinuxSignalLock);
-        return -TM_ESRCH;
+        return (Data == NULL && Target->AbiPersonality == TmLinuxSignalPersonality && TmLinuxIsZombie(Target)) ?
+               0 : -TM_ESRCH;
     }
     if (Data->Exiting)
     {

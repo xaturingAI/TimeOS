@@ -163,7 +163,7 @@ TmLinuxLoadSegment(
     ULONG_PTR EndVaddr = (Phdr->p_vaddr + Phdr->p_memsz + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     SegmentSize = EndVaddr - AlignedVaddr;
     
-    DPRINT1("TMABI LINUX: Loading segment vaddr=0x%llx filesz=0x%llx memsz=0x%llx flags=0x%x\n",
+    DPRINT("TMABI LINUX: Loading segment vaddr=0x%llx filesz=0x%llx memsz=0x%llx flags=0x%x\n",
             Phdr->p_vaddr, Phdr->p_filesz, Phdr->p_memsz, Phdr->p_flags);
     
     /* Allocate memory for the segment */
@@ -241,7 +241,7 @@ TmLinuxLoadSegment(
         /* Non-fatal, continue anyway */
     }
     
-    DPRINT1("TMABI LINUX: Successfully loaded segment at 0x%llx\n", Phdr->p_vaddr);
+    DPRINT("TMABI LINUX: Successfully loaded segment at 0x%llx\n", Phdr->p_vaddr);
     return STATUS_SUCCESS;
 }
 
@@ -570,7 +570,7 @@ TmAbiLinuxLoadImage(
     if (Context == NULL) return STATUS_INVALID_PARAMETER;
     if (Context->ImageBase == NULL || Context->ImageSize == 0) return STATUS_INVALID_PARAMETER;
     
-    DPRINT1("TMABI LINUX: Loading image at 0x%p size 0x%llx\n", 
+    DPRINT("TMABI LINUX: Loading image at 0x%p size 0x%llx\n", 
             Context->ImageBase, Context->ImageSize);
     
     /* Parse ELF header */
@@ -783,9 +783,9 @@ TmAbiLinuxLoadImage(
     Context->ImageBase = LowestAddr;
     Context->ImageSize = LinuxData->ImageSize;
     
-    DPRINT1("TMABI LINUX: Entry point: 0x%p\n", Context->EntryPoint);
-    DPRINT1("TMABI LINUX: Image range: 0x%p - 0x%p\n", LowestAddr, HighestAddr);
-    DPRINT1("TMABI LINUX: Program headers at: 0x%p, count: %u\n", LinuxData->PhdrAddr, LinuxData->PhdrNum);
+    DPRINT("TMABI LINUX: Entry point: 0x%p\n", Context->EntryPoint);
+    DPRINT("TMABI LINUX: Image range: 0x%p - 0x%p\n", LowestAddr, HighestAddr);
+    DPRINT("TMABI LINUX: Program headers at: 0x%p, count: %u\n", LinuxData->PhdrAddr, LinuxData->PhdrNum);
     
     ZwClose(ProcessHandle);
     return STATUS_SUCCESS;
@@ -813,7 +813,7 @@ TmLinuxSetupStack(
 {
     if (Context == NULL || Context->Process == NULL) return STATUS_INVALID_PARAMETER;
     
-    DPRINT1("TMABI LINUX: Exec context for image '%wZ'\n", 
+    DPRINT("TMABI LINUX: Exec context for image '%wZ'\n", 
             Context->ImagePath);
     
     PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)Context->Process->AbiProcessData;
@@ -1018,7 +1018,7 @@ TmLinuxSetupStack(
     if (LinuxData->NeedsInterpreter && LinuxData->InterpreterBase != NULL)
     {
         Auxv[AuxvCount++] = (AUXV_ENTRY){ AT_BASE, (ULONG_PTR)LinuxData->InterpreterBase };
-        DPRINT1("TMABI LINUX: AT_BASE set to dynamic linker at 0x%p\n", LinuxData->InterpreterBase);
+        DPRINT("TMABI LINUX: AT_BASE set to dynamic linker at 0x%p\n", LinuxData->InterpreterBase);
     }
     else
     {
@@ -1224,8 +1224,8 @@ TmLinuxSetupStack(
     /* Store the initial stack pointer */
     LinuxData->StackTop = (PVOID)StackTop;
     
-    DPRINT1("TMABI LINUX: Initial stack at 0x%p, stack pointer 0x%p\n", StackBase, StackTop);
-    DPRINT1("TMABI LINUX: argc=%lu, argv[0]=0x%p, envp[0]=0x%p, auxv=0x%p\n",
+    DPRINT("TMABI LINUX: Initial stack at 0x%p, stack pointer 0x%p\n", StackBase, StackTop);
+    DPRINT("TMABI LINUX: argc=%lu, argv[0]=0x%p, envp[0]=0x%p, auxv=0x%p\n",
             Argc, ArgBase, EnvBase, AuxvBase);
     
     ZwClose(ProcessHandle);
@@ -1334,7 +1334,7 @@ TmAbiLinuxProcessDestroy(
     LinuxData = Process->AbiProcessData;
     if (LinuxData == NULL) return;
 
-    DPRINT1("TMABI LINUX: Process destroy for PID %lu\n",
+    DPRINT("TMABI LINUX: Process destroy for PID %lu\n",
             (ULONG)(ULONG_PTR)Process->UniqueProcessId);
 
     /* Tell the parent. exit() and the fatal-signal paths have recorded the
@@ -1472,7 +1472,7 @@ TmAbiLinuxSyscallDispatchOne(
         {
             int fd = (int)Frame->Rdi;
             
-            DPRINT1("TMABI LINUX: sys_close(fd=%d)\n", fd);
+            DPRINT("TMABI LINUX: sys_close(fd=%d)\n", fd);
             
             /* Drop the descriptor; the last reference closes the file,
              * including pipe ends (TmfsCloseFile) */
@@ -1604,7 +1604,7 @@ TmAbiLinuxSyscallDispatchOne(
         {
             PVOID brk_addr = (PVOID)Frame->Rdi;
             
-            DPRINT1("TMABI LINUX: sys_brk(addr=0x%p)\n", brk_addr);
+            DPRINT("TMABI LINUX: sys_brk(addr=0x%p)\n", brk_addr);
             
             if (LinuxData != NULL)
             {
@@ -1624,7 +1624,7 @@ TmAbiLinuxSyscallDispatchOne(
             ULONG request = (ULONG)Frame->Rsi;
             PVOID argp = (PVOID)Frame->Rdx;
             
-            DPRINT1("TMABI LINUX: sys_ioctl(fd=%d, request=0x%lx, argp=0x%p)\n", fd, request, argp);
+            DPRINT("TMABI LINUX: sys_ioctl(fd=%d, request=0x%lx, argp=0x%p)\n", fd, request, argp);
             
             /* Get file from descriptor table */
             PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
@@ -1960,7 +1960,7 @@ TmAbiLinuxSyscallDispatchOne(
             int code = (int)Frame->Rdi;
             ULONG64 addr = (ULONG64)Frame->Rsi;
             
-            DPRINT1("TMABI LINUX: sys_arch_prctl(code=0x%x, addr=0x%llx)\n", code, addr);
+            DPRINT("TMABI LINUX: sys_arch_prctl(code=0x%x, addr=0x%llx)\n", code, addr);
             
             /* ARCH_SET_FS = 0x1002 */
             if (code == 0x1002)
@@ -1976,7 +1976,7 @@ TmAbiLinuxSyscallDispatchOne(
                     PsGetCurrentThread()->AbiFsBase = addr;
                     PsGetCurrentThread()->AbiFsBaseValid = TRUE;
                     __writemsr(MSR_FS_BASE, addr);
-                    DPRINT1("TMABI LINUX: FS base set to 0x%llx\n", addr);
+                    DPRINT("TMABI LINUX: FS base set to 0x%llx\n", addr);
                     Frame->Rax = 0;
                 }
                 else
@@ -2033,7 +2033,7 @@ TmAbiLinuxSyscallDispatchOne(
         {
             PVOID buf = (PVOID)Frame->Rdi;
             
-            DPRINT1("TMABI LINUX: sys_uname(buf=0x%p)\n", buf);
+            DPRINT("TMABI LINUX: sys_uname(buf=0x%p)\n", buf);
             
             /* Return Linux-compatible uname structure */
             /* struct utsname has 6 fields of 65 bytes each */
@@ -2505,7 +2505,7 @@ TmAbiLinuxSyscallDispatchOne(
             PVOID dirp = (PVOID)Frame->Rsi;
             ULONG count = (ULONG)Frame->Rdx;
             
-            DPRINT1("TMABI LINUX: sys_getdents64(fd=%d, dirp=0x%p, count=%u)\n", fd, dirp, count);
+            DPRINT("TMABI LINUX: sys_getdents64(fd=%d, dirp=0x%p, count=%u)\n", fd, dirp, count);
             
             /* Get file from descriptor table */
             PTMFS_FILE file = TmfsGetFileFromFd((ULONG)fd);
@@ -2553,7 +2553,7 @@ TmAbiLinuxSyscallDispatchOne(
         {
             int status = (int)Frame->Rdi;
             
-            DPRINT1("TMABI LINUX: sys_exit_group(status=%d)\n", status);
+            DPRINT("TMABI LINUX: sys_exit_group(status=%d)\n", status);
             
             /* Call Linux-specific exit function */
             TmLinuxExit(status);
@@ -2573,7 +2573,7 @@ TmAbiLinuxSyscallDispatchOne(
             int flags = (SyscallNum == 85) ? 01101 : (int)(IsOpen ? Frame->Rsi : Frame->Rdx);
             int mode = (SyscallNum == 85) ? (int)Frame->Rsi : (int)(IsOpen ? Frame->Rdx : Frame->R10);
             
-            DPRINT1("TMABI LINUX: sys_openat(dfd=%d, filename=0x%p, flags=%d, mode=%d)\n",
+            DPRINT("TMABI LINUX: sys_openat(dfd=%d, filename=0x%p, flags=%d, mode=%d)\n",
                     dfd, filename, flags, mode);
             
             if (flags & 020000000)
@@ -2613,7 +2613,7 @@ TmAbiLinuxSyscallDispatchOne(
                 RtlCopyMemory(PathBuffer, filename, PathLen);
                 PathBuffer[PathLen] = '\0';
                 
-                DPRINT1("TMABI LINUX: Opening path '%s'\n", PathBuffer);
+                DPRINT("TMABI LINUX: Opening path '%s'\n", PathBuffer);
 
                 /* /dev/pts/N of a terminal (not a TMFS pty) */
                 if (strncmp(PathBuffer, "/dev/pts/", 9) == 0 && PathBuffer[9] >= '0' &&
@@ -2894,7 +2894,7 @@ TmAbiLinuxSyscallDispatchOne(
                 }
                 TmLinuxNotifyDentry(TargetDentry, TM_IN_OPEN);
                 TmfsDereferenceDentry(TargetDentry);
-                DPRINT1("TMABI LINUX: openat returned fd %lu\n", Fd);
+                DPRINT("TMABI LINUX: openat returned fd %lu\n", Fd);
                 
                 Frame->Rax = (LONG_PTR)Fd;
             }
@@ -2932,7 +2932,7 @@ TmAbiLinuxSyscallDispatchOne(
             PVOID oldact = (PVOID)Frame->Rdx;
             SIZE_T sigsetsize = (SIZE_T)Frame->R10;
             
-            DPRINT1("TMABI LINUX: sys_rt_sigaction(sig=%d, act=0x%p, oldact=0x%p, sigsetsize=%llu)\n", 
+            DPRINT("TMABI LINUX: sys_rt_sigaction(sig=%d, act=0x%p, oldact=0x%p, sigsetsize=%llu)\n", 
                     sig, act, oldact, sigsetsize);
             
             if (sig < 1 || sig > 64 || ((sig == 9 || sig == 19) && act != NULL))
@@ -2985,7 +2985,7 @@ TmAbiLinuxSyscallDispatchOne(
                     LinuxData->SignalFlags[sig] = NewAct[1];
                     LinuxData->SignalRestorers[sig] = (PVOID)NewAct[2];
                     LinuxData->SignalActMasks[sig] = NewAct[3] & ~((1ULL << 8) | (1ULL << 18));
-                    DPRINT1("TMABI LINUX: Set signal %d handler to 0x%p, flags=0x%llx\n",
+                    DPRINT("TMABI LINUX: Set signal %d handler to 0x%p, flags=0x%llx\n",
                             sig, (PVOID)NewAct[0], NewAct[1]);
                 }
             }
@@ -3062,7 +3062,7 @@ TmAbiLinuxSyscallDispatchOne(
             PVOID pipefd = (PVOID)Frame->Rdi;
             int flags = (SyscallNum == 293) ? (int)Frame->Rsi : 0;
             
-            DPRINT1("TMABI LINUX: sys_pipe%s(pipefd=0x%p, flags=%d)\n", 
+            DPRINT("TMABI LINUX: sys_pipe%s(pipefd=0x%p, flags=%d)\n", 
                     SyscallNum == 293 ? "2" : "", pipefd, flags);
             
             PTMFS_FILE ReadFile = NULL;
@@ -3125,7 +3125,7 @@ TmAbiLinuxSyscallDispatchOne(
             int newfd = (SyscallNum == 32) ? -1 : (int)Frame->Rsi;
             int flags = (SyscallNum == 292) ? (int)Frame->Rdx : 0;
             
-            DPRINT1("TMABI LINUX: sys_dup%s(oldfd=%d, newfd=%d, flags=%d)\n", 
+            DPRINT("TMABI LINUX: sys_dup%s(oldfd=%d, newfd=%d, flags=%d)\n", 
                     SyscallNum == 292 ? "3" : (SyscallNum == 33 ? "2" : ""), 
                     oldfd, newfd, flags);
             
@@ -3272,7 +3272,7 @@ TmAbiLinuxSyscallDispatchOne(
         {
             PVOID tidptr = (PVOID)Frame->Rdi;
             
-            DPRINT1("TMABI LINUX: sys_set_tid_address(tidptr=0x%p)\n", tidptr);
+            DPRINT("TMABI LINUX: sys_set_tid_address(tidptr=0x%p)\n", tidptr);
             
             Frame->Rax = (ULONG_PTR)TmLinuxSysSetTidAddress(tidptr);
             break;

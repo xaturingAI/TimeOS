@@ -259,6 +259,33 @@ TmLinuxCaptureUserXmm(
     RtlCopyMemory(&Context->Xmm6, &Unwound.Xmm6, 10 * sizeof(M128A));
 }
 
+/*
+ * Is Process a zombie: ended, its parent not told by wait yet? Its Linux
+ * data may already be freed (the process object is torn down while the
+ * child record keeps it referenced), so the child records decide.
+ */
+BOOLEAN
+TmLinuxIsZombie(
+    _In_ PEPROCESS Process)
+{
+    PLIST_ENTRY Entry;
+    BOOLEAN Zombie = FALSE;
+
+    ExAcquireFastMutex(&TmLinuxChildLock);
+    for (Entry = TmLinuxChildren.Flink; Entry != &TmLinuxChildren; Entry = Entry->Flink)
+    {
+        PTM_LINUX_CHILD_RECORD Record = CONTAINING_RECORD(Entry, TM_LINUX_CHILD_RECORD, Entry);
+
+        if (Record->Child == Process && Record->Exited)
+        {
+            Zombie = TRUE;
+            break;
+        }
+    }
+    ExReleaseFastMutex(&TmLinuxChildLock);
+    return Zombie;
+}
+
 /* Write one 32-bit value into another process. */
 static
 BOOLEAN
@@ -582,7 +609,7 @@ TmLinuxSysFork(
     InsertTailList(&TmLinuxChildren, &Record->Entry);
     ExReleaseFastMutex(&TmLinuxChildLock);
 
-    DPRINT1("TMABI LINUX: fork: pid %lu created child pid %lu (tid %lu)\n",
+    DPRINT("TMABI LINUX: fork: pid %lu created child pid %lu (tid %lu)\n",
             (ULONG)(ULONG_PTR)PsGetCurrentProcessId(), ChildPid, ChildTid);
 
     /* System V shared memory attachments are inherited (tmabi_linux_shm.c) */

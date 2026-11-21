@@ -55,7 +55,7 @@ TmfsCreatePipe(
     PTMFS_FILE WriteEnd = NULL;
     PTMFS_INODE PipeInode;
     
-    DPRINT1("TMFS: Creating pipe\n");
+    DPRINT("TMFS: Creating pipe\n");
     
     /* Allocate pipe buffer */
     PipeBuffer = ExAllocatePoolWithTag(NonPagedPool, sizeof(TMFS_PIPE_BUFFER), 'PpmT');
@@ -139,7 +139,7 @@ TmfsCreatePipe(
     *ReadFile = ReadEnd;
     *WriteFile = WriteEnd;
     
-    DPRINT1("TMFS: Pipe created successfully\n");
+    DPRINT("TMFS: Pipe created successfully\n");
     
     return STATUS_SUCCESS;
 }

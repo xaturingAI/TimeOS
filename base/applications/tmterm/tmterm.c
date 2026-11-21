@@ -365,6 +365,32 @@ static void ConsoleBytes(const unsigned char *Bytes, DWORD Length)
 
 /* Device ***********************************************************************/
 
+/*
+ * One call to the terminal device. The handle is opened for overlapped I/O:
+ * on a synchronous handle the I/O manager runs one call at a time, so a
+ * key press (a write) waited behind the output thread's blocking read and
+ * could lose that race many times in a row (seconds of typing lag).
+ */
+static BOOL DeviceCall(DWORD Code, void *In, DWORD InLength, void *Out, DWORD OutLength, DWORD *Returned)
+{
+    OVERLAPPED Overlapped;
+    BOOL Ok;
+
+    memset(&Overlapped, 0, sizeof(Overlapped));
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Overlapped.hEvent == NULL)
+    {
+        return FALSE;
+    }
+    Ok = DeviceIoControl(Device, Code, In, InLength, Out, OutLength, Returned, &Overlapped);
+    if (!Ok && GetLastError() == ERROR_IO_PENDING)
+    {
+        Ok = GetOverlappedResult(Device, &Overlapped, Returned, TRUE);
+    }
+    CloseHandle(Overlapped.hEvent);
+    return Ok;
+}
+
 static BOOL TtyWrite(const unsigned char *Bytes, DWORD Length)
 {
     static TMFS_TTY_IO Io;
@@ -377,7 +403,7 @@ static BOOL TtyWrite(const unsigned char *Bytes, DWORD Length)
         Io.Length = Part;
         Io.TimeoutMs = 0;
         memcpy(Io.Data, Bytes, Part);
-        if (!DeviceIoControl(Device, IOCTL_TMFS_TTY_WRITE, &Io, sizeof(Io), NULL, 0, &Returned, NULL))
+        if (!DeviceCall(IOCTL_TMFS_TTY_WRITE, &Io, sizeof(Io), NULL, 0, &Returned))
         {
             return FALSE;
         }
@@ -400,7 +426,7 @@ static void ReportSize(void)
         Size.Rows = (USHORT)(Info.srWindow.Bottom - Info.srWindow.Top + 1);
         Size.Columns = (USHORT)(Info.srWindow.Right - Info.srWindow.Left + 1);
     }
-    DeviceIoControl(Device, IOCTL_TMFS_TTY_SET_SIZE, &Size, sizeof(Size), NULL, 0, &Returned, NULL);
+    DeviceCall(IOCTL_TMFS_TTY_SET_SIZE, &Size, sizeof(Size), NULL, 0, &Returned);
 }
 
 /* Fetch and show what the terminal printed. Returns the number of bytes. */
@@ -411,7 +437,7 @@ static DWORD PumpOutput(DWORD TimeoutMs)
 
     Io.Length = 0;
     Io.TimeoutMs = TimeoutMs;
-    if (!DeviceIoControl(Device, IOCTL_TMFS_TTY_READ, &Io, sizeof(Io), &Io, sizeof(Io), &Returned, NULL))
+    if (!DeviceCall(IOCTL_TMFS_TTY_READ, &Io, sizeof(Io), &Io, sizeof(Io), &Returned))
     {
         Sleep(TimeoutMs ? TimeoutMs : 1);
         return 0;
@@ -741,9 +767,9 @@ int wmain(int argc, WCHAR **argv)
     }
 
     Device = CreateFileW(TMFS_DEVICE_USER_PATH, GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (Device == INVALID_HANDLE_VALUE ||
-        !DeviceIoControl(Device, IOCTL_TMFS_TTY_OPEN, NULL, 0, NULL, 0, &Returned, NULL))
+        !DeviceCall(IOCTL_TMFS_TTY_OPEN, NULL, 0, NULL, 0, &Returned))
     {
         _snprintf(Text, sizeof(Text), "tmterm: no terminal from the kernel (error %lu). "
                   "Is the Linux personality built in?\n", GetLastError());

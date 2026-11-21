@@ -438,6 +438,9 @@ VOID TmLinuxSysvIpcExit(_In_ ULONG Pid);
 /* tmabi_linux_fs.c: block device ioctls of /dev/sdX (tmfs_disk.c) */
 LONG_PTR TmLinuxDiskIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
 
+/* tmabi_linux_fork.c: an ended child its parent has not waited for */
+BOOLEAN TmLinuxIsZombie(_In_ PEPROCESS Process);
+
 /* tmabi_linux_creds.c: credentials (docs/design/linux-users.md step 1) */
 LONG_PTR TmLinuxSysSetIds(_In_ ULONG Number, _In_ ULONG A, _In_ ULONG B, _In_ ULONG C);
 LONG_PTR TmLinuxSysGetId(_In_ ULONG Number);

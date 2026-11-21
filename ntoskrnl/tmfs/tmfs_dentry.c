@@ -477,7 +477,7 @@ TmfsCreateFile(
     TmfsDereferenceInode(NewInode);
     *NewDentry = ChildDentry;
     
-    DPRINT1("TMFS: Created file '%.*s' (inode=%lu)\n",
+    DPRINT("TMFS: Created file '%.*s' (inode=%lu)\n",
             NameLength, Name, NewInode->InodeNumber);
     
     return STATUS_SUCCESS;

@@ -1531,7 +1531,7 @@ TmLinuxExit(
 {
     PEPROCESS CurrentProcess = PsGetCurrentProcess();
     
-    DPRINT1("TMABI LINUX: exit(%ld) called\n", Status);
+    DPRINT("TMABI LINUX: exit(%ld) called\n", Status);
 
     /* A vfork child: the parent gets what it wrote, then goes on */
     TmLinuxVforkRelease(CurrentProcess, TRUE);

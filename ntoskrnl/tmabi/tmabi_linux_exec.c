@@ -531,7 +531,7 @@ TmLinuxExecveAt(
         goto Fail;
     }
 
-    DPRINT1("TMABI LINUX: execve('%s'), %lu arguments, %lu environment strings\n",
+    DPRINT("TMABI LINUX: execve('%s'), %lu arguments, %lu environment strings\n",
             Path, Argc, Envc);
 
     /* 3. Point of no return. Every other thread ends first (execve(2)). A

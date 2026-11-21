@@ -73,7 +73,7 @@ TmfsUnlinkFile(
      * inode lives for as long as a dentry or an open file refers to it.
      */
     
-    DPRINT1("TMFS: Unlinked file\n");
+    DPRINT("TMFS: Unlinked file\n");
     
     return STATUS_SUCCESS;
 }
@@ -189,7 +189,7 @@ TmfsRenameFile(
         return Status;
     }
     
-    DPRINT1("TMFS: Renamed file to '%.*s'\n", NewNameLength, NewName);
+    DPRINT("TMFS: Renamed file to '%.*s'\n", NewNameLength, NewName);
     
     return STATUS_SUCCESS;
 }
