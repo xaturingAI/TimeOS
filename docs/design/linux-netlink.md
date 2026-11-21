@@ -1,6 +1,6 @@
 # Netlink, device events and udev (ladder L9)
 
-Status: steps 1 and 2 done (2026-11-21), `l35_netlink.c` 66/66. Owner asked for this work on
+Status: steps 1 to 3 done (2026-11-21): `l35_netlink.c` 66/66, `tests/alpine/run.sh --script udev.sh` 14/14. Step 4 (NETLINK_ROUTE) is next. Owner asked for this work on
 2026-11-21 ("work on the Netlink Device events and udev").
 
 ## Why
@@ -73,9 +73,14 @@ network namespace: `unshare --map-root-user --net`). No Linux source is used.
 
 ## Step 3: udev
 
-Alpine's `eudev` (`apk add eudev`): `udevd --daemon`, `udevadm trigger`,
-`udevadm settle`, `udevadm info /dev/sda`, `udevadm monitor`. Test:
-`tests/alpine/udev.sh` in the Alpine root.
+Alpine's `eudev` 3.2.14 (`apk add eudev`) in the Alpine root of the image,
+with no changes: `udevd --daemon`, `udevadm trigger --action=add`,
+`udevadm settle`, `udevadm info --path/--name`, `udevadm monitor --udev
+--subsystem-match=mem` (udevd re-sends each event to group 2; libudev's BPF
+filter drops other subsystems), `udevadm control --exit`. Test:
+`tests/alpine/udev.sh` (run by `tests/alpine/run.sh --script udev.sh`; needs
+internet for the package). Nothing in the kernel had to change for udev
+beyond steps 1 and 2.
 
 ## Step 4: NETLINK_ROUTE
 

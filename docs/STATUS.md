@@ -1,6 +1,37 @@
 # TimeOS Status
 
-## Current status (2026-11-21, latest): Alpine and apk in the image
+## Current status (2026-11-21, latest): netlink device events and udev
+
+**Done** (docs/design/linux-netlink.md steps 1 to 3)
+- `AF_NETLINK` sockets for `NETLINK_KOBJECT_UEVENT` (`tmabi_linux_netlink.c`):
+  port ids, bind/connect rules, 32 multicast groups, `CAP_NET_ADMIN` to send,
+  `SCM_CREDENTIALS`, `NETLINK_PKTINFO`, receive limits with `-ENOBUFS`, and
+  classic BPF socket filters (libudev filters events by subsystem with them).
+- A `/sys` device tree (`tmfs_sysfs.c`): `/sys/devices/virtual/mem/*`,
+  `virtual/tty/{tty,ptmx}` and the disks (`virtual/block/sdX[/sdXN]`), each
+  with `uevent`, `dev`, `subsystem`; `/sys/class`, `/sys/block`,
+  `/sys/dev/{block,char}` link into it. Writing an action to a `uevent` file
+  sends the kernel event (`udevadm trigger`); `/sys/kernel/uevent_seqnum`.
+- udev: Alpine's eudev 3.2.14, unchanged, runs in the Alpine root.
+
+**Verified**
+- `tests/linux-abi/l35_netlink.c`: 56/56 on Linux 7.3 (root of a user and
+  network namespace), 66/66 on TimeOS (10 more checks need TimeOS's /sys).
+- `tests/alpine/run.sh --script udev.sh` (QEMU, real mirror): 14/14. `apk add
+  eudev`, udevd starts, `udevadm trigger` + `settle` fill `/run/udev/data`,
+  `udevadm info` by path and by name, `udevadm monitor --subsystem-match=mem`
+  gets udevd's events and not the tty one, `udevadm control --exit`.
+- `tests/disks/run.sh` PASS (disks moved under /sys/devices), full suite PASS,
+  `tests/alpine/run.sh` (apk over HTTPS) 7/7.
+
+**Not yet:** `NETLINK_ROUTE` (step 4: `ip`, `ifconfig`); hot-plug events from
+drivers (no hot-plug yet); input devices (`/dev/input/event*`, evdev) and DRM
+in /sys, which come with the graphics work; real PCI/SCSI paths for disks.
+
+**Next:** evdev input devices with their /sys entries and events, then DRM
+(`/dev/dri/card0`) on the boot framebuffer, then Weston.
+
+## Earlier (2026-11-21): Alpine and apk in the image
 
 **Problem (owner report):** booting the ISO, `apk` did not exist. Alpine was
 only put in by the test harness, never into the image.
