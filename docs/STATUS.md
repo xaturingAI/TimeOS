@@ -1,6 +1,44 @@
 # TimeOS Status
 
-## Current status (2026-11-21, latest): netlink device events and udev
+## Current status (2026-11-27, latest): real hardware, NVMe, NVIDIA driver check
+
+**Problem (owner report):** booting LiberNT on the owner's laptop (Acer Predator G3-571)
+stopped with `0x7B INACCESSIBLE_BOOT_DEVICE` (`0xC0000034` in `IopMarkBootPartition`):
+no driver for the NVMe system disk. TimeOS had never been tried on real hardware.
+
+**Done** (branch `phase-hw-nvme-installer`, not committed)
+- `docs/HARDWARE.md`: every device of the laptop with its driver status; plan for the
+  missing ones (RTL8168 Ethernet, QCA6174 Wi-Fi, Intel HD 630, NVIDIA GTX 1060).
+- Kernel config: new menuconfig menu "Hardware drivers" with `ENABLE_STORNVME` (default
+  on). The stornvme service moved from `hivesys.inf` to `stornvme_reg.inf`
+  (`add_registry_inf`), and the `txtsetup.sif` NVMe lines are generated only when the
+  driver is built. Note: no code in the tree reads `txtsetup.sif`'s `HardwareIdsDatabase`
+  or `SCSI.Load`; the live CD and its graphical setup load drivers from the hive.
+- `scripts/tm-driver-check.py DRIVER.sys`: lists the imports of a vendor Windows driver
+  that the TimeOS build doesn't export (API sets resolved as `sdk/lib/apisets` does,
+  modules matched by CPU type).
+- NVIDIA 582.78 (newest driver for Pascal) checked: all imports of `nvlddmkm.sys`,
+  `nvpciflt.sys` and the D3D9/11/12, OpenGL/Vulkan user-mode DLLs resolve
+  (`docs/design/hw-nvidia.md`).
+- GPU passthrough tooling for the owner's host (`scripts/vfio/`, `tests/hw/nvidia-vfio/`)
+  is written but not committed until the owner's first run works.
+
+**Verified**
+- `ninja bootcd`: no errors. `./menuconfig.sh --self-test`: ok (89 checks).
+- QEMU (KVM, q35, OVMF UEFI, only an 8 GB `-device nvme` disk): graphical setup lists
+  "QEMU NVMe Ctrl, NVMe, SSD, 8.0 GB, GPT", installs to it, and the installed system boots
+  from the NVMe disk with the CD removed to the desktop.
+- Configure with `-DENABLE_STORNVME=OFF`: no stornvme target, no registry entry, empty
+  installer lines.
+- `tm-driver-check.py` on in-tree drivers: e1000e 48/48, dxgkrnl 201/201.
+
+**Not yet:** a boot on the real laptop; the passthrough scripts need the owner to run them
+(sudo, reboot); NVIDIA's driver has not run (linking is not working).
+
+**Next:** owner runs the VFIO setup and `tests/hw/nvidia-vfio/run.sh`; then load
+`nvlddmkm.sys` in QEMU; live USB boot on the laptop.
+
+## Earlier (2026-11-21): netlink device events and udev
 
 **Done** (docs/design/linux-netlink.md steps 1 to 3)
 - `AF_NETLINK` sockets for `NETLINK_KOBJECT_UEVENT` (`tmabi_linux_netlink.c`):
