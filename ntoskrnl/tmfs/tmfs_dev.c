@@ -97,6 +97,7 @@ TmfsDevTypeFromRdev(
 #endif
 #ifdef ENABLE_TM_LINUX_DRM
     if (Major == 226 && Minor == 0) return TMFS_DEV_DRM;
+    if (Major == 4 && Minor < 64) return TMFS_DEV_VT;
 #endif
     return TMFS_DEV_NODRIVER;
 }

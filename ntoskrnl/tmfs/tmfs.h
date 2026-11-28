@@ -44,7 +44,8 @@ typedef enum _TMFS_DEV_TYPE {
     TMFS_DEV_NODRIVER = 8,  /* made by mknod for a device number with no driver: open gives -ENXIO */
     TMFS_DEV_DISK = 9,      /* /dev/sdX[N]: an NT disk or partition (tmfs_disk.c) */
     TMFS_DEV_EVDEV = 10,    /* /dev/input/eventN (tmabi_linux_input.c) */
-    TMFS_DEV_DRM = 11       /* /dev/dri/card0 (tmabi_linux_drm.c) */
+    TMFS_DEV_DRM = 11,      /* /dev/dri/card0 (tmabi_linux_drm.c) */
+    TMFS_DEV_VT = 12        /* /dev/tty0../dev/tty63 (tmabi_linux_vt.c) */
 } TMFS_DEV_TYPE;
 
 #define TMFS_DEV_GENERATED  0x80

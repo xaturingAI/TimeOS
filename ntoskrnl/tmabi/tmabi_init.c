@@ -865,6 +865,9 @@ TmInitStartServiceManager(VOID)
     /* NT disks as /dev/sdX[N], /sys/block (tmfs_disk.c) */
     TmfsDiskScan();
     TmfsSysScan();
+#ifdef ENABLE_TM_LINUX_VT
+    TmLinuxVtScan();
+#endif
 #ifdef ENABLE_TM_LINUX_INPUT
     /* keyboards and mice as /dev/input/eventN (tmabi_linux_input.c) */
     TmLinuxInputScan();

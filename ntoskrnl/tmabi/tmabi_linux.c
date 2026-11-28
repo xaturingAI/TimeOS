@@ -2859,6 +2859,17 @@ TmAbiLinuxSyscallDispatchOne(
                         break;
                     }
 #endif
+#ifdef ENABLE_TM_LINUX_VT
+                    if (TargetDentry->Inode->FileType == TMFS_FILE_CHARDEV &&
+                        TargetDentry->Inode->DevType == TMFS_DEV_VT)
+                    {
+                        ULONG Minor = (ULONG)(TargetDentry->Inode->Rdev & 0xff);
+
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)TmLinuxVtOpen(Minor, (ULONG)flags);
+                        break;
+                    }
+#endif
 #ifdef ENABLE_TM_LINUX_DRM
                     if (TargetDentry->Inode->FileType == TMFS_FILE_CHARDEV &&
                         TargetDentry->Inode->DevType == TMFS_DEV_DRM)

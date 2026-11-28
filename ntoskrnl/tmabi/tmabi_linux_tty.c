@@ -174,6 +174,7 @@ typedef struct _TM_TTY
     KEVENT OutputSpace;     /* the Linux side may write again */
 
     ULONG Index;            /* N of /dev/pts/N */
+    ULONG Vt;
     BOOLEAN Locked;         /* /dev/ptmx: slave opens give -EIO until unlockpt */
     BOOLEAN SlaveOpened;    /* a slave file has existed */
     LONG Slaves;            /* open slave files */
@@ -239,6 +240,10 @@ TmLinuxTtyPutOutput(
 {
     /* Echo is dropped when the screen side does not keep up; program output
      * waits instead (TmLinuxTtyWrite) */
+    if (Tty->Vt != 0)
+    {
+        return;
+    }
     if (Tty->OutputCount < TM_TTY_OUTPUT)
     {
         Tty->Output[(Tty->OutputHead + Tty->OutputCount) % TM_TTY_OUTPUT] = Char;
@@ -597,14 +602,9 @@ TmLinuxTtyBackgroundCheck(
 
 /* The front end **************************************************************/
 
-/*
- * Create a terminal for the calling NT process. Linux processes it starts
- * from now on are attached to it. Returns the terminal with one reference,
- * to be given back with TmLinuxTtyMasterClose.
- */
-NTSTATUS
-TmLinuxTtyMasterCreate(
-    _Outptr_ PVOID *Terminal)
+static
+PTM_TTY
+TmLinuxTtyAllocate(VOID)
 {
     PTM_TTY Tty;
     TM_TERMIOS *t;
@@ -612,15 +612,14 @@ TmLinuxTtyMasterCreate(
     Tty = ExAllocatePoolWithTag(NonPagedPool, sizeof(TM_TTY), TM_TTY_TAG);
     if (Tty == NULL)
     {
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return NULL;
     }
     RtlZeroMemory(Tty, sizeof(TM_TTY));
-    Tty->RefCount = 2;      /* the front end, and the list */
+    Tty->RefCount = 2;
     ExInitializeFastMutex(&Tty->Lock);
     KeInitializeEvent(&Tty->InputReady, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Tty->OutputReady, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Tty->OutputSpace, SynchronizationEvent, FALSE);
-    Tty->CreatorPid = PsGetCurrentProcessId();
     Tty->MasterOpen = TRUE;
     Tty->Winsize[0] = 25;
     Tty->Winsize[1] = 80;
@@ -645,6 +644,26 @@ TmLinuxTtyMasterCreate(
     t->c_cc[TM_VDISCARD] = 0x0F;    /* ^O */
     t->c_cc[TM_VWERASE] = 0x17;     /* ^W */
     t->c_cc[TM_VLNEXT] = 0x16;      /* ^V */
+    return Tty;
+}
+
+/*
+ * Create a terminal for the calling NT process. Linux processes it starts
+ * from now on are attached to it. Returns the terminal with one reference,
+ * to be given back with TmLinuxTtyMasterClose.
+ */
+NTSTATUS
+TmLinuxTtyMasterCreate(
+    _Outptr_ PVOID *Terminal)
+{
+    PTM_TTY Tty;
+
+    Tty = TmLinuxTtyAllocate();
+    if (Tty == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Tty->CreatorPid = PsGetCurrentProcessId();
 
     /* /dev/pts/N: the lowest number no terminal has, as Linux's devpts
      * gives (numbers are used again once a terminal is gone). In the list
@@ -1023,6 +1042,12 @@ TmLinuxTtyName(
     _Out_writes_(Size) PCHAR Name,
     _In_ ULONG Size)
 {
+    if (((PTM_TTY)Terminal)->Vt != 0)
+    {
+        _snprintf(Name, Size, "/dev/tty%lu", ((PTM_TTY)Terminal)->Vt);
+        Name[Size - 1] = '\0';
+        return;
+    }
     _snprintf(Name, Size, "/dev/pts/%lu", ((PTM_TTY)Terminal)->Index);
     Name[Size - 1] = '\0';
 }
@@ -1363,6 +1388,23 @@ TmLinuxTtyIoctl(
 
     C_ASSERT(sizeof(u.t2) == 44);
     RtlZeroMemory(&u, sizeof(u));
+
+#ifdef ENABLE_TM_LINUX_VT
+    if (Tty->Vt != 0 && ((Request & 0xff00) == 0x4B00 || (Request & 0xff00) == 0x5600))
+    {
+        BOOLEAN Perm;
+
+        Session = TmLinuxTtyCallerSession(NULL, NULL);
+        ExAcquireFastMutex(&Tty->Lock);
+        Perm = (Session != 0 && Tty->Session == Session);
+        ExReleaseFastMutex(&Tty->Lock);
+        if (!Perm)
+        {
+            Perm = TmLinuxCapable(TM_LINUX_CAP_SYS_TTY_CONFIG);
+        }
+        return TmLinuxVtIoctl(Tty->Vt, Perm, Request, UserArgument);
+    }
+#endif
 
     switch (Request)
     {
@@ -1748,4 +1790,89 @@ TmLinuxPtmxIoctl(
         default:
             return -TM_ENOTTY;
     }
+}
+
+PVOID
+TmLinuxTtyConsoleCreate(
+    _In_ ULONG Vt,
+    _In_opt_ PTMFS_DENTRY Node)
+{
+    PTM_TTY Tty = TmLinuxTtyAllocate();
+
+    if (Tty == NULL)
+    {
+        return NULL;
+    }
+    Tty->Vt = Vt;
+    Tty->Index = 0x80000000 | Vt;
+    Tty->Termios.c_iflag |= TM_IUTF8;
+    if (Node != NULL)
+    {
+        TmfsReferenceDentry(Node);
+        Tty->Node = Node;
+    }
+    ExAcquireFastMutex(&TmLinuxTtyListLock);
+    InsertTailList(&TmLinuxTtyList, &Tty->Entry);
+    ExReleaseFastMutex(&TmLinuxTtyListLock);
+    return Tty;
+}
+
+LONG_PTR
+TmLinuxTtyOpenConsole(
+    _In_ PVOID Terminal,
+    _In_ ULONG Flags)
+{
+    PTM_TTY Tty = Terminal;
+
+    InterlockedIncrement(&Tty->RefCount);
+    return TmLinuxTtyOpenSlave(Tty, Flags);
+}
+
+LONG
+TmLinuxTtyOpenFiles(
+    _In_ PVOID Terminal)
+{
+    return ((PTM_TTY)Terminal)->Slaves;
+}
+
+VOID
+TmLinuxTtyConsoleFlushInput(
+    _In_ PVOID Terminal)
+{
+    PTM_TTY Tty = Terminal;
+
+    ExAcquireFastMutex(&Tty->Lock);
+    TmLinuxTtyFlushInput(Tty);
+    ExReleaseFastMutex(&Tty->Lock);
+}
+
+ULONG
+TmLinuxTtyOfSession(
+    _In_ ULONG Session,
+    _Out_ PLONG Foreground)
+{
+    PTM_TTY Tty = (Session != 0) ? TmLinuxTtyFind(NULL, Session) : NULL;
+    ULONG Device;
+
+    *Foreground = -1;
+    if (Tty == NULL)
+    {
+        return 0;
+    }
+    ExAcquireFastMutex(&Tty->Lock);
+    if (Tty->Vt != 0)
+    {
+        Device = (4 << 8) | Tty->Vt;
+    }
+    else
+    {
+        Device = (Tty->Index % 256) | ((136 + Tty->Index / 256) << 8);
+    }
+    if (Tty->Foreground != 0)
+    {
+        *Foreground = (LONG)Tty->Foreground;
+    }
+    ExReleaseFastMutex(&Tty->Lock);
+    TmLinuxTtyDereference(Tty);
+    return Device;
 }

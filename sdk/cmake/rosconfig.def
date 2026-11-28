@@ -472,6 +472,20 @@ config ENABLE_TM_LINUX_DRM
       Linux's; when it stops, the NT desktop is repainted. UEFI boots
       only. Off: no /dev/dri. See docs/design/linux-drm.md.
 
+config ENABLE_TM_LINUX_VT
+    prompt "Linux virtual consoles (/dev/tty0..63, Ctrl+Alt+Fn)"
+    type bool
+    default y
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Linux virtual consoles /dev/tty0 to /dev/tty63 with the VT and KD
+      ioctls seat managers (seatd, logind) and compositors use, and
+      Ctrl+Alt+F1 to F12 to switch between them. A Linux session shows on
+      the console it was started on; the other consoles show the NT
+      desktop, which then gets the keyboard and mouse. Off: no /dev/ttyN,
+      a Linux display program keeps the screen until it stops. See
+      docs/design/linux-vt.md.
+
 config TM_LINUX_ABI_HEAP_SIZE
     prompt "Linux ABI heap size (KiB)"
     type string

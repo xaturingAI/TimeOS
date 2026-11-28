@@ -51,7 +51,8 @@ static FAST_MUTEX TmLinuxProcLock;
 
 typedef struct _TM_PROC_SNAPSHOT
 {
-    ULONG Pid, ParentPid, Group, Session, Tid, Threads;
+    ULONG Pid, ParentPid, Group, Session, Tid, Threads, TtyNr;
+    LONG Tpgid;
     CHAR Comm[16];
     CHAR State;
     ULONG64 UserTicks, KernelTicks, StartTicks, VirtualSize, ResidentPages;
@@ -129,6 +130,7 @@ TmLinuxProcSnapshot(
     /* A process that never joined a group or session leads its own */
     if (Snapshot->Group == 0) Snapshot->Group = Snapshot->Pid;
     if (Snapshot->Session == 0) Snapshot->Session = Snapshot->Pid;
+    Snapshot->TtyNr = TmLinuxTtyOfSession(Snapshot->Session, &Snapshot->Tpgid);
 
     Snapshot->State = (Process == PsGetCurrentProcess()) ? 'R' : 'S';
     if (Stopped)
@@ -174,11 +176,11 @@ TmLinuxProcFormat(
          * num_threads itrealvalue starttime vsize rss rsslim, then fields
          * 26 to 52 */
         Length = _snprintf(Text, TM_PROC_TEXT_MAX,
-                           "%lu (%s) %c %lu %lu %lu 0 -1 0 0 0 0 0 %I64u %I64u 0 0 20 0 %lu 0 "
+                           "%lu (%s) %c %lu %lu %lu %lu %ld 0 0 0 0 0 %I64u %I64u 0 0 20 0 %lu 0 "
                            "%I64u %I64u %I64u 18446744073709551615 "
                            "0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
                            s->Tid, s->Comm, s->State, s->ParentPid, s->Group, s->Session,
-                           s->UserTicks, s->KernelTicks, s->Threads,
+                           s->TtyNr, s->Tpgid, s->UserTicks, s->KernelTicks, s->Threads,
                            s->StartTicks, s->VirtualSize, s->ResidentPages);
     }
     else

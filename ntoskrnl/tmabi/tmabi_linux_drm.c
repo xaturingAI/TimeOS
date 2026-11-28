@@ -172,8 +172,9 @@ typedef struct _TM_DRM_DEVICE
     ULONG NextMagic;
     ULONG64 DpmsValue;
     BOOLEAN Dirty;
-    BOOLEAN Owned;
+    volatile BOOLEAN Owned;
     BOOLEAN SavedStrings;
+    ULONG Vt;
     ULONG64 LastFull;
     KEVENT Wake;
     HANDLE Thread;
@@ -433,6 +434,7 @@ TmDrmOwnScreen(
     {
         InbvAcquireDisplayOwnership();
         TmDrm.SavedStrings = InbvEnableDisplayString(FALSE);
+        TmDrm.Dirty = TRUE;
     }
     else
     {
@@ -476,6 +478,9 @@ TmDrmThread(
             }
         }
         Want = TmDrm.CrtcActive && TmDrm.Master != NULL;
+#ifdef ENABLE_TM_LINUX_VT
+        Want = Want && TmDrm.Vt == TmLinuxVtActive();
+#endif
         TmDrmOwnScreen(Want);
         if (TmDrm.Owned && TmDrm.CrtcFb != NULL && (TmDrm.Dirty || Now - TmDrm.LastFull >= TM_DRM_REFRESH_100NS))
         {
@@ -1246,9 +1251,27 @@ TmDrmSetCrtc(
         TmDrmUnlock();
         return -TM_ENOSPC;
     }
+#ifdef ENABLE_TM_LINUX_VT
+    TmDrm.Vt = TmLinuxVtActive();
+#endif
     TmDrmSetCrtcLocked(Fb);
     TmDrmUnlock();
     return 0;
+}
+
+BOOLEAN
+TmLinuxDrmShowsLinux(VOID)
+{
+    return TmDrm.Owned;
+}
+
+VOID
+TmLinuxDrmVtChanged(VOID)
+{
+    if (TmDrm.Present)
+    {
+        KeSetEvent(&TmDrm.Wake, IO_NO_INCREMENT, FALSE);
+    }
 }
 
 static

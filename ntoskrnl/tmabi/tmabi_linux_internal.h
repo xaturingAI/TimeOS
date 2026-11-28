@@ -351,6 +351,22 @@ LONG_PTR TmLinuxPtmxWrite(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID U
 ULONG TmLinuxPtmxPollEvents(_In_ PTMFS_FILE File);
 LONG_PTR TmLinuxPtmxIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
 VOID TmLinuxTtySlaveOpened(_In_ PVOID Terminal);
+PVOID TmLinuxTtyConsoleCreate(_In_ ULONG Vt, _In_opt_ PTMFS_DENTRY Node);
+LONG_PTR TmLinuxTtyOpenConsole(_In_ PVOID Terminal, _In_ ULONG Flags);
+LONG TmLinuxTtyOpenFiles(_In_ PVOID Terminal);
+VOID TmLinuxTtyConsoleFlushInput(_In_ PVOID Terminal);
+ULONG TmLinuxTtyOfSession(_In_ ULONG Session, _Out_ PLONG Foreground);
+
+/* tmabi_linux_vt.c: virtual consoles /dev/tty0../dev/tty63 */
+LONG_PTR TmLinuxVtOpen(_In_ ULONG Minor, _In_ ULONG Flags);
+LONG_PTR TmLinuxVtIoctl(_In_ ULONG Vt, _In_ BOOLEAN Perm, _In_ ULONG Request, _In_opt_ PVOID UserArgument);
+ULONG TmLinuxVtActive(VOID);
+VOID TmLinuxVtHotkey(_In_ ULONG Vt);
+BOOLEAN TmLinuxVtHotkeysOn(VOID);
+
+/* tmabi_linux_drm.c: the screen shows a Linux program; the active VT changed */
+BOOLEAN TmLinuxDrmShowsLinux(VOID);
+VOID TmLinuxDrmVtChanged(VOID);
 
 /* inotify event bits (tmabi_linux_inotify.c) */
 #define TM_IN_ACCESS        0x00000001
@@ -473,6 +489,7 @@ VOID TmLinuxCredsExec(_Inout_ PTM_LINUX_PROCESS_DATA New, _Inout_ PTM_LINUX_PROC
 ULONG TmLinuxCredsStatus(_In_ PTM_LINUX_PROCESS_DATA Data, _Out_writes_(Size) PCHAR Text, _In_ ULONG Size);
 
 /* tmabi_linux_caps.c: the sets [0] effective, [1] permitted, [2] inheritable */
+#define TM_LINUX_CAP_SYS_TTY_CONFIG 26
 #define TM_LINUX_CAP_LAST 40
 #define TM_LINUX_CAP_ALL ((1ULL << (TM_LINUX_CAP_LAST + 1)) - 1)
 VOID TmLinuxCapsGet(_In_opt_ PTM_LINUX_PROCESS_DATA Data, _Out_writes_(3) PULONG64 Sets);

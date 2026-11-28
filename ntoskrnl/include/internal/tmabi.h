@@ -173,6 +173,9 @@ VOID TmLinuxInputScan(VOID);
 #ifdef ENABLE_TM_LINUX_DRM
 VOID TmLinuxDrmScan(VOID);
 #endif
+#ifdef ENABLE_TM_LINUX_VT
+VOID TmLinuxVtScan(VOID);
+#endif
 
 #ifdef ENABLE_TM_DINIT
 /* tmabi_init.c: seed /etc/dinit.d and start Dinit (docs/design/dinit-init.md) */

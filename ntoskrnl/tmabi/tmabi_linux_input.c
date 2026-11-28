@@ -59,6 +59,14 @@
 #define TM_SYN_DROPPED      3
 #define TM_KEY_MAX          0x2ff
 #define TM_KEY_PAUSE        119
+#define TM_KEY_LEFTCTRL     29
+#define TM_KEY_LEFTALT      56
+#define TM_KEY_F1           59
+#define TM_KEY_F10          68
+#define TM_KEY_F11          87
+#define TM_KEY_F12          88
+#define TM_KEY_RIGHTCTRL    97
+#define TM_KEY_RIGHTALT     100
 #define TM_KEY_MIN_INTERESTING 113
 #define TM_BTN_LEFT         0x110
 #define TM_BTN_RIGHT        0x111
@@ -352,7 +360,7 @@ TmInputKeyboardPackets(
 {
     TM_INPUT_EVENT Stamp;
     KIRQL OldIrql;
-    ULONG i;
+    ULONG i, Hotkey = 0;
 
     TmInputStamp(&Stamp);
     KeAcquireSpinLock(&Device->Lock, &OldIrql);
@@ -394,8 +402,29 @@ TmInputKeyboardPackets(
         TmInputKeyLocked(Device, NULL, &Stamp, Key,
                          (Flags & KEY_BREAK) ? 0 : TmInputTestBit(Device->KeyState, Key) ? 2 : 1);
         TmInputEmitLocked(Device, NULL, &Stamp, TM_EV_SYN, TM_SYN_REPORT, 0);
+        if (!(Flags & KEY_BREAK) &&
+            (TmInputTestBit(Device->KeyState, TM_KEY_LEFTCTRL) || TmInputTestBit(Device->KeyState, TM_KEY_RIGHTCTRL)) &&
+            (TmInputTestBit(Device->KeyState, TM_KEY_LEFTALT) || TmInputTestBit(Device->KeyState, TM_KEY_RIGHTALT)))
+        {
+            if (Key >= TM_KEY_F1 && Key <= TM_KEY_F10)
+            {
+                Hotkey = Key - TM_KEY_F1 + 1;
+            }
+            else if (Key == TM_KEY_F11 || Key == TM_KEY_F12)
+            {
+                Hotkey = Key - TM_KEY_F11 + 11;
+            }
+        }
     }
     KeReleaseSpinLock(&Device->Lock, OldIrql);
+#ifdef ENABLE_TM_LINUX_VT
+    if (Hotkey != 0 && TmLinuxVtHotkeysOn())
+    {
+        TmLinuxVtHotkey(Hotkey);
+    }
+#else
+    UNREFERENCED_PARAMETER(Hotkey);
+#endif
 }
 
 static
@@ -519,6 +548,9 @@ TmInputTap(
     {
         return;
     }
+#ifdef ENABLE_TM_LINUX_DRM
+    Packets->HideFromNt = TmLinuxDrmShowsLinux();
+#endif
     if (Packets->Kind == TM_INPUT_TAP_KEYBOARD)
     {
         Device = TmInputFind(Argument1, TM_INPUT_KEYBOARD);
