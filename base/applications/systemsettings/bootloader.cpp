@@ -11,7 +11,7 @@
 #include <commdlg.h>
 
 #define BCD_KEY            L"BCD00000000"
-#define BCD_IMPORT_KEY     L"LiberNTBcdImport"
+#define BCD_IMPORT_KEY     L"TimeOSBcdImport"
 #define BCD_BOOTMGR        L"{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
 #define BCD_TYPE_BOOTMGR   0x10100002
 #define BCD_TYPE_OSLOADER  0x10200003

@@ -235,7 +235,7 @@ TestEnums(void)
         hr = IPropertyEnumTypeList_FindMatchingIndex(List, &Value, &Index);
         ok_hr(hr, S_OK);
         ok_int(Index, 14);
-        Value.pwszVal = L"liberntnokind";
+        Value.pwszVal = L"timeosnokind";
         Index = 77;
         hr = IPropertyEnumTypeList_FindMatchingIndex(List, &Value, &Index);
         trace("unknown kind: hr %#lx index %u\n", hr, Index);

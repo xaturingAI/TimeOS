@@ -15,7 +15,7 @@ BEGIN
     IDS_FORWARD "Forward"
     IDS_SEARCH_RESULTS "Search results"
     IDS_NO_RESULTS "No settings match your search."
-    IDS_LIBERNT "TimeOS"
+    IDS_TIMEOS "TimeOS"
     IDS_OK "OK"
     IDS_CANCEL "Cancel"
     IDS_ERROR_HEADING "The change could not be applied"

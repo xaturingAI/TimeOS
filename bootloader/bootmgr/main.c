@@ -171,7 +171,7 @@ BmBuildMenu(VOID)
 
         BmNames[i][j] = ANSI_NULL;
         BmMenuNames[i] = BmNames[i];
-        BmMenuIcons[i] = !BmEntries[i].FirmwareDevice ? UiMenuIconLiberNT :
+        BmMenuIcons[i] = !BmEntries[i].FirmwareDevice ? UiMenuIconTimeOS :
                          BmLogos[i].Pixels ? UiMenuIconImage : UiMenuIconDesktop;
         BmMenuImages[i] = BmLogos[i].Pixels ? &BmLogos[i] : NULL;
     }

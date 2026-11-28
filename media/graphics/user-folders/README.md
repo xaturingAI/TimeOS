@@ -33,7 +33,7 @@ records the icon name, design size, file and SHA-256 of each one.
 | Command Prompt | `apps/utilities-terminal` | cmd.exe |
 | Task Manager | `devices/computer` with `apps/com.github.stsdc.monitor` centered on its screen | taskmgr.exe, taskmgr11.exe |
 | Device Manager | `devices/computer` with `emblems/emblem-system` over its bottom-right quarter | devmgmt.exe |
-| LiberNT Setup | `apps/yast-vm-install` | libernt.exe, oobe.exe |
+| TimeOS Setup | `apps/yast-vm-install` | tmsetup.exe, oobe.exe |
 
 Every ICO holds 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 pixel frames as
 32-bit DIBs with alpha and legacy AND masks. Each frame is rasterized from the

@@ -58,7 +58,7 @@ if [ -z "${QEMU_MODULE_DIR:-}" ]; then
     done
 fi
 
-target=liberntimg
+target=timeosimg
 image=${disk_image:-"$build_dir/TimeOS.img"}
 if [ "$media" = iso ]; then
     target=bootcd

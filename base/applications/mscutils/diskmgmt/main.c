@@ -9,7 +9,7 @@
 
 #include <dbt.h>
 
-#define DU_MAIN_CLASS   L"LiberNTDiskManagement"
+#define DU_MAIN_CLASS   L"TimeOSDiskManagement"
 #define IDT_REFRESH     1
 #define DU_INFO_MAX     6
 

@@ -47,7 +47,7 @@ static std::wstring
 ProductName()
 {
     std::wstring name = ReadString(HKEY_LOCAL_MACHINE, WINDOWS_NT_KEY, L"ProductName");
-    return name.empty() ? Str(IDS_LIBERNT) : name;
+    return name.empty() ? Str(IDS_TIMEOS) : name;
 }
 
 static void

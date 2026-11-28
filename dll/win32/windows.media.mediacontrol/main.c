@@ -25,9 +25,9 @@
 #include "winuser.h"
 #include "wine/list.h"
 
-#define MEDIA_SESSION_CLASS L"LiberNTMediaSession"
-#define MEDIA_SESSION_STATUS L"LiberNTMediaStatus"
-#define MEDIA_SESSION_TICK L"LiberNTMediaTick"
+#define MEDIA_SESSION_CLASS L"TimeOSMediaSession"
+#define MEDIA_SESSION_STATUS L"TimeOSMediaStatus"
+#define MEDIA_SESSION_TICK L"TimeOSMediaTick"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mediacontrol);

@@ -101,8 +101,8 @@ ninja bootcd
 | Command | Creates | Use it to |
 | --- | --- | --- |
 | `ninja bootcd` | `bootcd.iso` | Run TimeOS live, or start TimeOS Setup and install it on a disk |
-| `ninja liberntimg` | `TimeOS.img` | Boot a disk with TimeOS already installed (UEFI or BIOS) |
-| `ninja liberntvhd` | `TimeOS.vhd` | The same preinstalled disk for VHD-based virtual machines |
+| `ninja timeosimg` | `TimeOS.img` | Boot a disk with TimeOS already installed (UEFI or BIOS) |
+| `ninja timeosvhd` | `TimeOS.vhd` | The same preinstalled disk for VHD-based virtual machines |
 
 ### 5. Test
 

@@ -12,8 +12,8 @@ folder, for example `output-Clang-amd64-debug`:
 | Command | Creates | Use it to |
 |---|---|---|
 | `ninja bootcd` | `bootcd.iso` | Run TimeOS from a CD image, or start TimeOS Setup from it and install TimeOS on a disk. |
-| `ninja liberntimg` | `TimeOS.img` | Boot a disk with TimeOS already installed. It boots with UEFI or BIOS. |
-| `ninja liberntvhd` | `TimeOS.vhd` | Use the same preinstalled disk in virtual machines that take VHD disks, such as Hyper-V and VirtualBox. |
+| `ninja timeosimg` | `TimeOS.img` | Boot a disk with TimeOS already installed. It boots with UEFI or BIOS. |
+| `ninja timeosvhd` | `TimeOS.vhd` | Use the same preinstalled disk in virtual machines that take VHD disks, such as Hyper-V and VirtualBox. |
 
 Each target builds everything it needs first, and the files are written to the output folder.
 
@@ -29,8 +29,8 @@ it needs. NVMe, SATA (AHCI) and USB disks are supported.
 `TimeOS.img` needs no setup. Start it in a virtual machine such as QEMU, or write it to a USB
 drive and boot the machine from it. Use `TimeOS.vhd` for virtual machines that take VHD disks.
 
-The preinstalled disk also carries TimeOS Setup. Run `C:\<architecture>\libernt.exe`, for
-example `C:\amd64\libernt.exe`, to install TimeOS on another disk from the running system.
+The preinstalled disk also carries TimeOS Setup. Run `C:\<architecture>\tmsetup.exe`, for
+example `C:\amd64\tmsetup.exe`, to install TimeOS on another disk from the running system.
 
 ## Real hardware
 

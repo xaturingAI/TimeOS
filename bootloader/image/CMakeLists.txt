@@ -125,7 +125,7 @@ bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR})
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/esp.fat
     COMMAND native-fatten ${CMAKE_CURRENT_BINARY_DIR}/esp.fat
-        -format ${BOOTLOADER_ESP_SECTORS} fat32 LIBERNT
+        -format ${BOOTLOADER_ESP_SECTORS} fat32 TIMEOS
         -mkdir EFI
         -mkdir EFI/BOOT
         -mkdir EFI/TimeOS
@@ -251,11 +251,11 @@ bootloader_media(bootloaderwimcd ${CMAKE_CURRENT_BINARY_DIR}/mediawim ${CMAKE_CU
 add_custom_target(bootloadermediabcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/media/BCD)
 add_custom_target(bootloadermediawimbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/mediawim/BCD)
 
-get_property(_standard_signature GLOBAL PROPERTY LIBERNT_STANDARD_SIGNATURE)
-get_property(_standard_start GLOBAL PROPERTY LIBERNT_STANDARD_SYSTEM_START)
-get_property(_standard_options GLOBAL PROPERTY LIBERNT_STANDARD_OPTIONS)
-get_property(_standard_gpt_disk GLOBAL PROPERTY LIBERNT_STANDARD_GPT_DISK)
-get_property(_standard_gpt_system GLOBAL PROPERTY LIBERNT_STANDARD_GPT_SYSTEM)
+get_property(_standard_signature GLOBAL PROPERTY TIMEOS_STANDARD_SIGNATURE)
+get_property(_standard_start GLOBAL PROPERTY TIMEOS_STANDARD_SYSTEM_START)
+get_property(_standard_options GLOBAL PROPERTY TIMEOS_STANDARD_OPTIONS)
+get_property(_standard_gpt_disk GLOBAL PROPERTY TIMEOS_STANDARD_GPT_DISK)
+get_property(_standard_gpt_system GLOBAL PROPERTY TIMEOS_STANDARD_GPT_SYSTEM)
 
 if(_standard_signature)
     if(_standard_gpt_disk)

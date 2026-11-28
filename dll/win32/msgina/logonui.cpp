@@ -30,8 +30,8 @@ extern "C" {
 #define LOGONUI_ACCENT          RGB(0, 103, 192)
 #define LOGONUI_ACCENT_HOT      RGB(0, 120, 215)
 #define LOGONUI_PASSWORD_CHAR   0x2022
-#define LOGONUI_CUE_PROP        L"LiberNTLogonCue"
-#define LOGONUI_COVER_CLASS     L"LiberNTLogonCover"
+#define LOGONUI_CUE_PROP        L"TimeOSLogonCue"
+#define LOGONUI_COVER_CLASS     L"TimeOSLogonCover"
 
 enum class Page
 {

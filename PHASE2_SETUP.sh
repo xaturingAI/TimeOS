@@ -123,8 +123,8 @@ PHASE 2 DEVELOPMENT COMMANDS:
 
 # Build targets (from output-Clang-amd64-debug directory):
 ninja bootcd                   # Build boot CD image
-ninja liberntimg              # Build preinstalled disk image
-ninja liberntvhd               # Build VHD disk image
+ninja timeosimg              # Build preinstalled disk image
+ninja timeosvhd               # Build VHD disk image
 
 # Test and Verification
 test_hello.c                   # Simple NT test program

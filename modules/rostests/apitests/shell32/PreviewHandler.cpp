@@ -127,7 +127,7 @@ TestNoHandler(void)
     DWORD Length = _countof(ClsidText);
     HRESULT hr;
 
-    hr = AssocQueryStringW(ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, L".liberntnopreview",
+    hr = AssocQueryStringW(ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, L".timeosnopreview",
                            g_PreviewHandlerIid, ClsidText, &Length);
     ok(FAILED(hr), "unknown type has a preview handler: %#lx\n", hr);
 }

@@ -2336,7 +2336,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     if (argv)
         LocalFree(argv);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    existing = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    existing = FindWindowW(L"TimeOSSettingsWindow", NULL);
     if (existing)
     {
         COPYDATASTRUCT data = { 1, (DWORD)((lstrlenW(commandLine) + 1) * sizeof(WCHAR)), commandLine };
@@ -2352,7 +2352,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     InitCommonControlsEx(&icc);
     if (!Startup())
         return 1;
-    if (!window.Create(L"LiberNTSettingsWindow", Str(IDS_APP_TITLE).c_str(), NULL, 1100, 760, showCmd))
+    if (!window.Create(L"TimeOSSettingsWindow", Str(IDS_APP_TITLE).c_str(), NULL, 1100, 760, showCmd))
     {
         Shutdown();
         return 1;

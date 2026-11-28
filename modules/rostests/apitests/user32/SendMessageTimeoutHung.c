@@ -20,7 +20,7 @@ HungThread(
 
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"LiberNTHungProbe";
+    Class.lpszClassName = L"TimeOSHungProbe";
     RegisterClassW(&Class);
     HungWindow = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10,
                                  NULL, NULL, Class.hInstance, NULL);
@@ -44,15 +44,15 @@ TestOtherProcess(VOID)
 
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     _snwprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" SendMessageTimeoutHung", Path);
-    SetEnvironmentVariableW(L"LIBERNT_HUNG_CHILD", L"1");
+    SetEnvironmentVariableW(L"TIMEOS_HUNG_CHILD", L"1");
     if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
     {
-        SetEnvironmentVariableW(L"LIBERNT_HUNG_CHILD", NULL);
+        SetEnvironmentVariableW(L"TIMEOS_HUNG_CHILD", NULL);
         ok(0, "CreateProcess failed %lu\n", GetLastError());
         return;
     }
-    SetEnvironmentVariableW(L"LIBERNT_HUNG_CHILD", NULL);
-    for (Tries = 0; Tries < 100 && !(Window = FindWindowW(L"LiberNTHungChild", NULL)); Tries++)
+    SetEnvironmentVariableW(L"TIMEOS_HUNG_CHILD", NULL);
+    for (Tries = 0; Tries < 100 && !(Window = FindWindowW(L"TimeOSHungChild", NULL)); Tries++)
         Sleep(50);
     ok(Window != NULL, "Child window not found\n");
     if (Window)
@@ -95,7 +95,7 @@ RunHungChild(VOID)
 
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"LiberNTHungChild";
+    Class.lpszClassName = L"TimeOSHungChild";
     RegisterClassW(&Class);
     CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10, NULL, NULL, Class.hInstance, NULL);
     Sleep(20000);
@@ -108,7 +108,7 @@ START_TEST(SendMessageTimeoutHung)
     HANDLE Thread;
     DWORD Start, Elapsed, Error;
 
-    if (GetEnvironmentVariableW(L"LIBERNT_HUNG_CHILD", NULL, 0))
+    if (GetEnvironmentVariableW(L"TIMEOS_HUNG_CHILD", NULL, 0))
     {
         RunHungChild();
         ExitProcess(0);

@@ -80,7 +80,7 @@ START_TEST(registry_security)
     DWORD Error;
     UINT Index;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNTAppSmoke", 0, NULL, REG_OPTION_VOLATILE,
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\TimeOSAppSmoke", 0, NULL, REG_OPTION_VOLATILE,
                             READ_CONTROL | WRITE_DAC, NULL, &Scratch, NULL);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
     if (Error == ERROR_SUCCESS)
@@ -126,6 +126,6 @@ START_TEST(registry_security)
     if (Scratch)
     {
         RegCloseKey(Scratch);
-        RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\LiberNTAppSmoke");
+        RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\TimeOSAppSmoke");
     }
 }

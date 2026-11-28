@@ -4,8 +4,8 @@
  * PURPOSE:     Bounded file-image access for image binding
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
-#ifndef LIBERNT_IMAGEHLP_BIND_PRIVATE_H
-#define LIBERNT_IMAGEHLP_BIND_PRIVATE_H
+#ifndef TIMEOS_IMAGEHLP_BIND_PRIVATE_H
+#define TIMEOS_IMAGEHLP_BIND_PRIVATE_H
 
 struct image_file
 {

@@ -48,7 +48,7 @@ ICONS = (
     ("system-software-install", ("base/applications/rapps/res/main.ico", "base/applications/cmdutils/lntget/res/lntget.ico")),
     ("utilities-terminal", ("base/shell/cmd/res/terminal.ico",)),
     ("preferences-system-windows", ("base/applications/dwmsettings/res/dwm-settings.ico",)),
-    ("yast-vm-install", ("base/setup/libernt/res/libernt.ico",)),
+    ("yast-vm-install", ("base/setup/tmsetup/res/tmsetup.ico",)),
 )
 SCREENS = {
     "computer": {16: (2, 3, 14, 11), 22: (1, 2, 21, 16), 24: (2, 3, 22, 17), 32: (3, 5, 29, 22), 48: (4, 6, 44, 34), 64: (6, 9, 58, 44)},

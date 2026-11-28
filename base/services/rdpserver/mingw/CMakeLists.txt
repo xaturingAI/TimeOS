@@ -7,7 +7,7 @@
 # FreeRDP 3 SDK; the TimeOS build stages its install directory through
 # RDPSERVER_DIR (see ../README.md).
 cmake_minimum_required(VERSION 3.22)
-project(LiberNTRDPServer C)
+project(TimeOSRDPServer C)
 find_package(WinPR 3 CONFIG REQUIRED)
 find_package(FreeRDP 3 CONFIG REQUIRED)
 find_package(FreeRDP-Server 3 CONFIG REQUIRED)

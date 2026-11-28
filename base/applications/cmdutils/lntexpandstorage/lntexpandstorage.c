@@ -480,7 +480,7 @@ ScheduleUniqueRetry(void)
     }
 
     RegSetValueExW(Key,
-                   L"LiberNTDiskSignature",
+                   L"TimeOSDiskSignature",
                    0,
                    REG_SZ,
                    (const BYTE*)Command,
@@ -651,7 +651,7 @@ MakeDiskUnique(ULONG DriveNumber)
         return 1;
     }
 
-    if (Layout->PartitionStyle != PARTITION_STYLE_MBR || Layout->Mbr.Signature != LIBERNT_STANDARD_SIGNATURE)
+    if (Layout->PartitionStyle != PARTITION_STYLE_MBR || Layout->Mbr.Signature != TIMEOS_STANDARD_SIGNATURE)
     {
         Print("PhysicalDrive%lu already has its own disk signature.\n", DriveNumber);
         HeapFree(GetProcessHeap(), 0, Layout);
@@ -678,7 +678,7 @@ MakeDiskUnique(ULONG DriveNumber)
             CloseHandle(Handle);
             return 1;
         }
-    } while (Signature == 0 || Signature == LIBERNT_STANDARD_SIGNATURE || IsSignatureInUse(DriveNumber, Signature));
+    } while (Signature == 0 || Signature == TIMEOS_STANDARD_SIGNATURE || IsSignatureInUse(DriveNumber, Signature));
 
     Devices = (BCD_DEVICE_VALUE*)HeapAlloc(GetProcessHeap(), 0, BCD_MAX_DEVICES * sizeof(*Devices));
     if (!Devices)

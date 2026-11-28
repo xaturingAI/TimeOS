@@ -16,15 +16,15 @@ DriverVer   = 06/02/2026,1.0.0.0
 DefaultDestDir = 12
 
 [Manufacturer]
-%TimeOS% = LiberNTDevices,NTx86,NTamd64,NTARM64
+%TimeOS% = TimeOSDevices,NTx86,NTamd64,NTARM64
 
-[LiberNTDevices.NTx86]
+[TimeOSDevices.NTx86]
 %Nwifi.DeviceDesc% = Nwifi.Install, nwifi
 
-[LiberNTDevices.NTamd64]
+[TimeOSDevices.NTamd64]
 %Nwifi.DeviceDesc% = Nwifi.Install, nwifi
 
-[LiberNTDevices.NTARM64]
+[TimeOSDevices.NTARM64]
 %Nwifi.DeviceDesc% = Nwifi.Install, nwifi
 
 [Nwifi.Install]

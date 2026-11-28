@@ -64,7 +64,7 @@ DumpDefaultText(IPropertyDescription *Desc, IPropertyEnumTypeList *List, LPCWSTR
             if (i)
                 break;
             Value.vt = VT_LPWSTR;
-            Value.pwszVal = L"liberntprobe";
+            Value.pwszVal = L"timeosprobe";
         }
         else if (i == ARRAYSIZE(Probes))
         {

@@ -1195,7 +1195,7 @@ function(set_target_cpp_properties _target)
     endif()
 endfunction()
 
-function(libernt_standard_disk_signature _signature)
+function(timeos_standard_disk_signature _signature)
     string(UUID _disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "TimeOS standard disk" TYPE SHA1)
     string(SUBSTRING "${_disk}" 0 8 _value)
     set(${_signature} ${_value} PARENT_SCOPE)
