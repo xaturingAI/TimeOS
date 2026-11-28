@@ -149,6 +149,9 @@ rem AT_RANDOM of two separate programs (run.sh compares them)
 "%DBG%" TMTEST_CASE l35netlink
 %D%\l35netlink.exe
 "%DBG%" TMTEST_RC l35netlink %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l38epollnest
+%D%\l38epollnest.exe
+"%DBG%" TMTEST_RC l38epollnest %ERRORLEVEL%
 %D%\l9sys.exe atrandom
 %D%\l9sys.exe atrandom
 
