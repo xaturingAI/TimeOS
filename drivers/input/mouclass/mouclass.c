@@ -444,15 +444,51 @@ ClassCallback(
 	PCLASS_DEVICE_EXTENSION ClassDeviceExtension = ClassDeviceObject->DeviceExtension;
 	KIRQL OldIrql;
 	SIZE_T InputCount = DataEnd - DataStart;
-	SIZE_T ReadSize;
+	TM_INPUT_TAP_PACKETS Packets;
+	const USHORT ButtonUps = MOUSE_LEFT_BUTTON_UP | MOUSE_RIGHT_BUTTON_UP | MOUSE_MIDDLE_BUTTON_UP |
+	                         MOUSE_BUTTON_4_UP | MOUSE_BUTTON_5_UP;
 
 	TRACE_(CLASS_NAME, "ClassCallback()\n");
 
 	ASSERT(ClassDeviceExtension->Common.IsClassDO);
 
+	Packets.Kind = TM_INPUT_TAP_MOUSE;
+	Packets.Count = (ULONG)InputCount;
+	Packets.Data = DataStart;
+	Packets.HideFromNt = FALSE;
+	if (InputTap && InputCount > 0)
+		ExNotifyCallback(InputTap, ClassDeviceObject, &Packets);
+
 	KeAcquireSpinLock(&ClassDeviceExtension->SpinLock, &OldIrql);
-	if (InputCount > 0)
+	if (InputCount > 0 && Packets.HideFromNt)
 	{
+		/* A Linux session is on the screen: win32k only gets releases */
+		SIZE_T i;
+
+		for (i = 0; i < InputCount; i++)
+		{
+			if (((DataStart[i].ButtonFlags & ButtonUps) != 0) &&
+			    ClassDeviceExtension->InputCount < ClassDeviceExtension->DriverExtension->DataQueueSize)
+			{
+				PMOUSE_INPUT_DATA Data = &ClassDeviceExtension->PortData[ClassDeviceExtension->InputCount];
+
+				*Data = DataStart[i];
+				Data->Flags = MOUSE_MOVE_RELATIVE;
+				Data->ButtonFlags &= ButtonUps;
+				Data->ButtonData = 0;
+				Data->LastX = 0;
+				Data->LastY = 0;
+				ClassDeviceExtension->InputCount++;
+			}
+		}
+		(*ConsumedCount) += (ULONG)InputCount;
+		if (ClassDeviceExtension->PendingIrp && ClassDeviceExtension->InputCount > 0)
+			HandleReadIrp(ClassDeviceObject, ClassDeviceExtension->PendingIrp, FALSE);
+	}
+	else if (InputCount > 0)
+	{
+		SIZE_T ReadSize;
+
 		if (ClassDeviceExtension->InputCount + InputCount > ClassDeviceExtension->DriverExtension->DataQueueSize)
 		{
 			/*
@@ -482,19 +518,7 @@ ClassCallback(
 		if (ClassDeviceExtension->PendingIrp)
 			HandleReadIrp(ClassDeviceObject, ClassDeviceExtension->PendingIrp, FALSE);
 	}
-	else
-		ReadSize = 0;
 	KeReleaseSpinLock(&ClassDeviceExtension->SpinLock, OldIrql);
-
-	if (InputTap && ReadSize > 0)
-	{
-		TM_INPUT_TAP_PACKETS Packets;
-
-		Packets.Kind = TM_INPUT_TAP_MOUSE;
-		Packets.Count = (ULONG)ReadSize;
-		Packets.Data = DataStart;
-		ExNotifyCallback(InputTap, ClassDeviceObject, &Packets);
-	}
 
 	TRACE_(CLASS_NAME, "Leaving ClassCallback()\n");
 	return TRUE;
