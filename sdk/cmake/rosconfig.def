@@ -343,6 +343,19 @@ config RDPSERVER_CONFIG_DIR
 
 endmenu
 
+menu "Hardware drivers"
+
+config ENABLE_STORNVME
+    prompt "NVMe SSD driver (stornvme)"
+    type bool
+    default y
+    help
+      Build the StorPort NVMe miniport and register it as a boot driver, so
+      TimeOS can boot from and install to NVMe SSDs (most laptops since about
+      2016). The installer picks it for PCI class 01:08:02 devices.
+
+endmenu
+
 menu "Graphics"
 
 config MESA_GALLIUM_FROM_SOURCE
