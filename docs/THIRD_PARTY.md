@@ -182,3 +182,18 @@ was copied.
 - UAPI `linux/filter.h` and `linux/bpf_common.h`: classic BPF instruction encoding (`struct sock_filter`, `struct sock_fprog`, opcode classes, `BPF_MAXINSNS` 4096, `BPF_MEMWORDS` 16, `SKF_AD_OFF`); `asm-generic/socket.h`: `SO_ATTACH_FILTER` 26, `SO_DETACH_FILTER` 27, `SO_LOCK_FILTER` 44. The checker and interpreter follow the instruction semantics in the classic BPF documentation (`Documentation/networking/filter.rst`) and observed behaviour; no kernel code.
 - `Documentation/ABI/testing/sysfs-uevent` (writing ACTION [UUID [KEY=value]] to a `uevent` file, `SYNTH_UUID`, `SYNTH_ARG_`), `sysfs-devices`, `sysfs-dev`, `sysfs-class`; the uevent message layout and the `/sys/devices/virtual/{mem,tty}` entries as seen on Linux 7.3 (`cat .../uevent`, `readlink`).
 - Behaviour checked with `tests/linux-abi/l35_netlink.c` on Linux 7.3 as root of a user and network namespace.
+
+## evdev input devices (2026-11-28)
+
+`ntoskrnl/tmabi/tmabi_linux_input.c`: values and layouts only, no code.
+- UAPI `linux/input.h` (GPL-2.0 WITH Linux-syscall-note): `struct input_event` (24 bytes on x86-64), `struct input_id`, `struct input_absinfo` (24 bytes), the `EVIOC*` ioctl numbers (`EVIOCGVERSION` 0x80044501, `EVIOCGID`, `EVIOCGREP`/`EVIOCSREP`, `EVIOCGNAME/PHYS/UNIQ/PROP`, `EVIOCGKEY/LED/SND/SW`, `EVIOCGBIT`, `EVIOCGABS`/`EVIOCSABS`, `EVIOCSFF`, `EVIOCRMFF`, `EVIOCGEFFECTS`, `EVIOCGRAB` 0x40044590, `EVIOCREVOKE` 0x40044591, `EVIOCSCLOCKID` 0x400445a0), `BUS_VIRTUAL` 6, the version 0x010001.
+- UAPI `linux/input-event-codes.h`: event types, `SYN_REPORT`, `SYN_DROPPED`, key and button codes (the set-1 scan code table in the file is built from these names and the published PC set-1 scan code list), `REL_*`, `ABS_*`, `MSC_SCAN`, `LED_*`, `REP_*`, the `*_MAX` values.
+- `/sys/class/input` layout and file formats (capability bitmaps, `uevent` keys and order, `modalias`) as read on a Linux 7.3 machine.
+- Behaviour checked with `tests/linux-abi/l36_evdev.c` (70 checks) on Linux 7.3 booted in QEMU with the same PS/2 devices (`tests/input/run.sh`).
+
+## DRM/KMS display device (2026-11-28)
+
+`ntoskrnl/tmabi/tmabi_linux_drm.c`, `drivers/directx/dxgkrnl/display.c` (handoff callback only): values and layouts only, no code.
+- UAPI `drm/drm.h`, `drm/drm_mode.h`, `drm/drm_fourcc.h` (MIT license): ioctl numbers and struct layouts of `drm_version`, `drm_unique`, `drm_get_cap`, `drm_set_client_cap`, `drm_set_version`, `drm_gem_close`, `drm_event_vblank`, `drm_mode_card_res`, `drm_mode_crtc`, `drm_mode_modeinfo`, `drm_mode_get_connector`, `drm_mode_get_encoder`, `drm_mode_get_property`, `drm_mode_property_enum`, `drm_mode_connector_set_property`, `drm_mode_obj_get_properties`, `drm_mode_obj_set_property`, `drm_mode_get_blob`, `drm_mode_create_blob`, `drm_mode_destroy_blob`, `drm_mode_fb_cmd`, `drm_mode_fb_cmd2`, `drm_mode_crtc_page_flip`, `drm_mode_fb_dirty_cmd`, `drm_mode_create_dumb`, `drm_mode_map_dumb`, `drm_mode_destroy_dumb`, `drm_mode_get_plane_res`, `drm_mode_get_plane`, `drm_mode_set_plane`, `drm_mode_crtc_lut`; capability and client capability numbers, property flags, object type tags, `DRM_FORMAT_XRGB8888`, `DRM_EVENT_FLIP_COMPLETE`, `DRM_MODE_PAGE_FLIP_EVENT`.
+- Device number 226:0 and the `/sys/class/drm` layout from `Documentation/admin-guide/devices.txt` and a Linux 7.3 machine.
+- The capabilities, mode, object counts and error numbers follow Linux 7.3's simpledrm as observed with `tests/linux-abi/l37_drm.c` booted under OVMF in QEMU (`tests/display/run.sh`); where TimeOS differs (no `PRIME`, no `ADDFB2_MODIFIERS`, no atomic modesetting) it reports the capability as absent.

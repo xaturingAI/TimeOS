@@ -1,7 +1,35 @@
 # evdev input devices for Linux programs (ladder L9, desktop step 1)
 
-Status: proposal, waiting for owner approval (2026-11-28). Owner asked on
-2026-11-28 to "work on getting wayland support working".
+Status: approved by the owner 2026-11-28 (proposal A for who gets the input;
+the owner also wants text consoles, such as cmd, on Ctrl+Alt+F1 to F9 later).
+Steps 1 and 2 done (2026-11-28): `l36_evdev.c` 70/70 on Linux 7.3 and on
+TimeOS (`tests/input/run.sh`); `tests/alpine/run.sh --script input.sh`:
+eudev classifies the devices, evtest and `libinput list-devices` work.
+Step 3 (grab/revoke with the display switch) waits for the session switch.
+
+Implementation notes (2026-11-28):
+- The class drivers reach the kernel through the named callback object
+  `\Callback\TmInputTap` (`sdk/include/reactos/drivers/tminput.h`), created
+  permanent so all three parties share one object. No link dependency: a
+  kernel built without `ENABLE_TM_LINUX_INPUT` never registers and the
+  drivers' notify does nothing.
+- The devices are found by walking the device lists of `\Driver\kbdclass`
+  and `\Driver\mouclass` for the `KeyboardClassN` / `PointerClassN` names
+  (opening them would send a create to the class driver).
+- Each mouse class device gives two evdev devices, "TimeOS Mouse" (relative
+  packets) and "TimeOS Tablet" (absolute packets, 0..65535), since with
+  `ConnectMultiplePorts` one class device carries every port.
+- Observed on Linux and matched: a write from any reader is injected into
+  the device and goes to the grabbing reader only; a key press while the key
+  is down is dropped (value 2 passes); a `SYN_REPORT` with nothing before it
+  is dropped; on overflow the queue keeps `SYN_DROPPED` plus the newest
+  event and nothing is readable until the next `SYN_REPORT`; a clock change
+  empties a non-empty queue the same way. The PS/2 driver turns hardware
+  auto-repeat into value 2, so the keyboard path does that too.
+- Not yet: `EVIOCGKEYCODE`/`EVIOCSKEYCODE`, `EVIOCGMASK`/`EVIOCSMASK`
+  (-EINVAL, logged), keyboard LEDs reaching the hardware, software key
+  repeat (repeats come from the keyboard's own typematic repeat), 32-bit
+  callers' 16-byte events, input devices plugged in after boot.
 
 ## Why
 

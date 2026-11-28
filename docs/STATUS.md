@@ -1,6 +1,66 @@
 # TimeOS Status
 
-## Current status (2026-11-28, latest): Wayland and Xwayland run (headless); SCM_RIGHTS crash fixed
+## Current status (2026-11-28, latest): Weston on the screen: evdev input, DRM display device, nested epoll
+
+**Problem:** the owner approved both designs ("work on the two missing pieces"; sessions
+switched like virtual terminals, and later cmd as a text console on F1 to F9). Wayland
+ran only headless: no `/dev/input`, no `/dev/dri`.
+
+**Done** (branch `phase-wayland-1-screen`)
+- **Input** (`docs/design/linux-evdev.md` steps 1 and 2, option `ENABLE_TM_LINUX_INPUT`):
+  `kbdclass` and `mouclass` hand every packet they queue for win32k to the callback
+  object `\Callback\TmInputTap`; `tmabi_linux_input.c` turns them into evdev devices
+  `/dev/input/event0` "TimeOS Keyboard", `event1` "TimeOS Mouse" (relative), `event2`
+  "TimeOS Tablet" (absolute), with the `EVIOC*` ioctls, grab, revoke, clock ids,
+  injected events, Linux's queue and `SYN_DROPPED` rules, and `/sys/class/input`
+  entries that eudev's `input_id` classifies.
+- **Display** (`docs/design/linux-drm.md` step 1, option `ENABLE_TM_LINUX_DRM`):
+  `tmabi_linux_drm.c` shows the UEFI frame buffer as `/dev/dri/card0`, a simpledrm-like
+  DRM/KMS device: one connector/encoder/CRTC/primary plane, the frame buffer's mode,
+  dumb buffers (sections, `mmap`able), `ADDFB`/`ADDFB2`, legacy `SETCRTC`, page flips
+  with events on the descriptor, `DIRTYFB`, properties, master rules, `/sys/class/drm`.
+  A kernel thread copies the shown buffer to the screen. The screen is taken through
+  INBV while a master shows a buffer and given back when it stops; dxgkrnl then
+  presents the NT desktop again (callback `\Callback\TmDisplayHandoff`).
+- **Nested epoll**: an epoll descriptor can be watched by epoll, poll and select (libinput's
+  descriptor sits in Weston's loop); loops and nesting deeper than 5 give `-ELOOP`.
+- Tests: `tests/linux-abi/l36_evdev.c` with `tests/input/run.sh` (Linux 7.3 in QEMU with
+  the same PS/2 devices as reference, keys and mouse moves sent through the QEMU
+  monitor), `l37_drm.c` with `tests/display/run.sh` (Linux 7.3 simpledrm under OVMF as
+  reference, QEMU screendumps checked), `l38_epoll_nest.c` (in the suite),
+  `tests/alpine/input.sh`, `tests/alpine/wayland-drm.sh`; `tests/net/run.sh --uefi`
+  and `tests/alpine/run.sh --uefi` boot q35 with OVMF and take a screendump for every
+  `SHOT <name>` line.
+
+**Verified**
+- `l36_evdev.c`: 70/70 on Linux 7.3 and 70/70 on TimeOS, same check list.
+- `l37_drm.c`: 0 failures on Linux 7.3 (simpledrm) and TimeOS, same check list; the
+  screen shows the orange and blue buffers on both; on TimeOS the NT desktop is back
+  after the CRTC is turned off.
+- `l38_epoll_nest.c`: 14/14 on Linux 7.3 and TimeOS.
+- `tests/alpine/run.sh --script wayland-drm.sh --mem 6144 --timeout 2400 --uefi`: 12/12.
+  Alpine's unchanged Weston 14 (DRM backend, pixman, legacy KMS, libseat noop as root)
+  draws its desktop on the screen, with libinput using the three input devices;
+  `weston-simple-shm` and `weston-terminal` (with a shell prompt) appear in the QEMU
+  screendumps; after Weston exits the NT desktop is back.
+- `tests/alpine/run.sh --script input.sh`: udev tags, evtest's device description,
+  `libinput list-devices` finds the keyboard and pointers.
+- Full `tests/linux-abi/run.sh`: see below.
+
+**Not yet:** atomic modesetting (KWin and wlroots need it), a seat manager (seatd or
+logind) and Ctrl+Alt+F1/F2 switching with input hidden from the side not shown, Mesa
+GL through GBM and render nodes, PRIME/dma-buf, the cursor plane, vblank ioctls,
+`EVIOCGKEYCODE`/`EVIOCSMASK`, input devices plugged in after boot, the laptop's
+touchpad (multitouch). Open bug: `evtest` started in the background in the Alpine root
+does not end on SIGTERM (it is shown as its own session leader, sleeping); small
+glibc and musl programs doing the same `signal()` + `select()` on an evdev device do
+get EINTR, so the cause is elsewhere; `/proc/PID/status` has no `Sig*` lines to
+look at yet.
+
+**Next:** session switching (Ctrl+Alt+F1 NT desktop, F2 Linux) with seatd, then atomic
+modesetting, then Mesa llvmpipe (GBM, `weston-simple-egl`, Xwayland `glxgears`).
+
+## Earlier (2026-11-28): Wayland and Xwayland run (headless); SCM_RIGHTS crash fixed
 
 **Problem:** first step toward a Wayland desktop (owner: "work on getting wayland support
 working"). What runs today without a display device, and what is missing for a screen?

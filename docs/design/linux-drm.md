@@ -1,8 +1,29 @@
 # DRM/KMS display device for Linux programs (ladder L9/L10, graphics G0 to G1)
 
-Status: proposal, waiting for owner approval (2026-11-28). Owner asked on
-2026-11-28 to "work on getting wayland support working". Depends on
+Status: approved by the owner 2026-11-28 (sessions switched like Linux
+virtual terminals). Step 1 done (2026-11-28): `l37_drm.c` passes on Linux
+7.3 (simpledrm) and TimeOS with the same results, and the QEMU screen shows
+the test's buffers on both (`tests/display/run.sh`). Depends on
 `linux-evdev.md` for input.
+
+Implementation notes (2026-11-28):
+- `ntoskrnl/tmabi/tmabi_linux_drm.c`, option `ENABLE_TM_LINUX_DRM`. Needs a
+  UEFI boot (the GOP frame buffer); BIOS boots have no `/dev/dri`.
+- Taking the screen: `InbvAcquireDisplayOwnership`; giving it back:
+  `InbvSetDisplayOwnership(FALSE)` and a notify on the callback object
+  `\Callback\TmDisplayHandoff` (`sdk/include/reactos/drivers/tmdisplay.h`).
+  The WDDM path (dxgkrnl, BasicDisplay) stops presenting while INBV owns the
+  display; on the handoff notify it presents its whole shadow surface again,
+  so the NT desktop is back at once (checked by screendump). videoprt
+  systems repaint through videoprt's INBV monitor thread.
+- Taken while a master has the CRTC on; given back when the CRTC is turned
+  off, the master drops master or closes the device.
+- Linux behaviour matched: framebuffers smaller than the mode are refused
+  (`min_width`/`min_height` are the screen size), removing the shown
+  framebuffer turns the CRTC off, a second page flip before the first
+  completed is `-EBUSY`, `DESTROY_DUMB`/`GEM_CLOSE` of an unknown handle is
+  `-EINVAL`, cursor ioctls `-ENXIO` (no cursor plane), `WAIT_VBLANK` and
+  the CRTC sequence ioctls `-EOPNOTSUPP` (no vblank interrupt, as simpledrm).
 
 ## Why
 
