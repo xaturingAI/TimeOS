@@ -1,6 +1,45 @@
 # TimeOS Status
 
-## Current status (2026-11-27, latest): TimeOS branding and the clock logo
+## Current status (2026-11-28, latest): internal names, clock icons, ticking boot clock
+
+**Done** (branch `phase-hw-rebrand-internal`)
+- Internal names: setup is now `tmsetup.exe` (`base/setup/tmsetup`), the disk image targets
+  are `timeosimg` and `timeosvhd`, and window classes, mutexes, registry probe keys,
+  callback and event names, resource IDs and macros say TimeOS (307 lines, 108 files,
+  every definition renamed with its users). Copyright lines, "fork of LiberNT", and links
+  to LiberNT's servers and toolchain are unchanged. The Hyper-V guest ID keeps its value.
+- The RosBE toolchain URLs broken by the first rebrand point at LiberNT again.
+- The "TimeOS Homepage" link in System Properties and Explorer's Help command open
+  `github.com/xaturingAI/TimeOS` instead of `libernt.com`.
+- Every image that showed LiberNT's square now shows the clock: Start button (three
+  states), the Start icon, user32's system logo icon, the On-Screen Keyboard and Program
+  Manager icons, the setup sidebar, the logon screen saver, LogonUI, and the boot menu logo
+  (FreeLdr and the boot manager). `make-clock.py` gained `--icon` (bold, for 16-64 px) and
+  `--flat COLOR` (one-color line clock); `make-icons.py` regenerates all of them.
+- UEFI boot animation (`ntoskrnl/inbv/inbvgop.c`): the rotating square is now a ticking
+  clock. The ring lights clockwise as boot progresses; the minute hand ticks 6 degrees
+  five times a second and the hour hand follows at 1/12. Integer-only drawing (sine table,
+  pseudo-angles, 4x4 anti-aliasing), no floating point in the kernel thread.
+- Left alone on purpose: the StarFive JH7110 U-Boot script and config (they must match the
+  prebuilt `boot.scr` and an external U-Boot build); LiberNT's own logo files in
+  `media/graphics/branding`; old phase-0 reports in `docs/`.
+
+**Verified** (QEMU q35 + OVMF)
+- `ninja bootcd` and `ninja timeosimg`: no errors. The ISO carries `tmsetup.exe` and no
+  `libernt.exe`.
+- Boot: the clock ticks under the logo and its ring fills (frames captured 0.6 s apart);
+  the boot menu shows the clock in its header and beside the TimeOS entry.
+- Desktop: Start button shows the blue clock; setup shows the brass clock in its sidebar.
+- Installed to NVMe and booted from NVMe alone to the first-run page. No bugchecks.
+- Not checked on screen: the logon screen saver and LogonUI bitmaps (checked as files),
+  an i386 build (no i386 build directory here).
+
+**Needs an owner decision:** `libernt.com` is still used for the optional diagnostics
+upload (`base/services/diagdata`, which sends to `ci.libernt.com`), the "See
+libernt.com/legal" text, the network-debugging boot option's host, and the Discord and
+Matrix links in Network Assistant and CONTRIBUTING.
+
+## Earlier (2026-11-27): TimeOS branding and the clock logo
 
 **Problem (owner report):** the installer, boot screens and most of the system still
 said "LiberNT".
