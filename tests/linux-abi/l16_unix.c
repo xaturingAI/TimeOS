@@ -524,6 +524,32 @@ static void rights_test(void)
     r = send_fd(sv[0], 200, "C");
     check("SCM_RIGHTS bad fd", r == -EBADF, r);
 
+    {
+        union { struct cmsghdr h; char b[24]; } u;
+        struct iovec iov = { (void *)"U", 1 };
+        struct msghdr m;
+        int i, ok = 1;
+
+        for (i = 0; i < 64 && ok; i++)
+        {
+            mset(&u, 0, sizeof(u));
+            u.h.len = 20;
+            u.h.level = SOL_SOCKET;
+            u.h.type = SCM_RIGHTS;
+            mcpy(u.b + 16, &p[0], 4);
+            mset(&m, 0, sizeof(m));
+            m.iov = &iov;
+            m.iovlen = 1;
+            m.control = &u;
+            m.controllen = 20;
+            r = sc(SYS_sendmsg, sv[0], (i64)&m, 0, 0);
+            fd = recv_fd(sv[1], 0, &c, &flags);
+            ok = r == 1 && fd >= 0 && c == 'U';
+            if (fd >= 0) sc(SYS_close, fd, 0, 0, 0);
+        }
+        check("SCM_RIGHTS unpadded controllen 20", ok, r);
+    }
+
     send_fd(sv[0], p[0], "D");
     {
         struct iovec iov = { &c, 1 };

@@ -1622,7 +1622,7 @@ TmUnixParseControl(
         return -TM_EFAULT;
     }
 
-    while (Result == 0 && ControlLength - Position >= 16)
+    while (Result == 0 && Position + 16 <= ControlLength)
     {
         ULONG64 Length = *(PULONG64)(Control + Position);
         LONG Level = *(PLONG)(Control + Position + 8);
