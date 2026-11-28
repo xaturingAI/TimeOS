@@ -1741,6 +1741,25 @@ PiInitializeDevNode(
             RtlFreeUnicodeString(&InstancePathU);
             return STATUS_DEVICE_BUSY;
         }
+        else if (OldDeviceNode != DeviceNode &&
+                 OldDeviceNode->Parent != NULL &&
+                 OldDeviceNode->Parent != DeviceNode->Parent)
+        {
+            PDEVICE_OBJECT OldParentObject = OldDeviceNode->Parent->PhysicalDeviceObject;
+
+            DPRINT1("Device instance '%wZ' moved from '%wZ' to '%wZ'; waiting for the old instance to go\n",
+                    &InstancePathU, &OldDeviceNode->Parent->InstancePath, &DeviceNode->Parent->InstancePath);
+            InterlockedExchange(&PiDuplicateInstancePending, 1);
+            KeMemoryBarrier();
+            ObReferenceObject(OldParentObject);
+            ObDereferenceObject(OldDeviceObject);
+            ExReleaseResourceLite(&IopDeviceTreeResource);
+            KeLeaveCriticalRegion();
+            RtlFreeUnicodeString(&InstancePathU);
+            PiQueueDeviceAction(OldParentObject, PiActionEnumDeviceTree, NULL, NULL);
+            ObDereferenceObject(OldParentObject);
+            return STATUS_DEVICE_BUSY;
+        }
         else
         {
             DPRINT1("Duplicate device instance '%wZ'\n", &InstancePathU);
