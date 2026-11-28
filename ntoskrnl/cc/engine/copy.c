@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Cache Manager
+ * PROJECT:     TimeOS (fork of LiberNT) Cache Manager
  * FILE:        ntoskrnl/cc/engine/copy.c
  * PURPOSE:     Cached data transfer and view access
  *

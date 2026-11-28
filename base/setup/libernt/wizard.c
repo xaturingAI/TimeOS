@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Setup
+ * PROJECT:     TimeOS (fork of LiberNT) Setup
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Setup pages for the summary and the finish
  * COPYRIGHT:   Copyright 2018-2024 Hermès Bélusca-Maïto <hermes.belusca-maito@reactos.org>
@@ -103,11 +103,11 @@ FillSummary(
 
     if (pSetupData->bAlongside)
     {
-        WCHAR LiberNT[32];
+        WCHAR TimeOS[32];
 
-        LoadStringW(pSetupData->hInstance, IDS_TYPE_LIBERNT, LiberNT, ARRAYSIZE(LiberNT));
+        LoadStringW(pSetupData->hInstance, IDS_TYPE_LIBERNT, TimeOS, ARRAYSIZE(TimeOS));
         AppendLine(Text, ARRAYSIZE(Text), IDS_READY_DEFAULTOS,
-                   pSetupData->bWindowsFirst ? pSetupData->WindowsName : LiberNT);
+                   pSetupData->bWindowsFirst ? pSetupData->WindowsName : TimeOS);
     }
 
     StringCchCatW(Text, ARRAYSIZE(Text), L"\r\n");

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Boot Loader
+ * PROJECT:     TimeOS (fork of LiberNT) Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Graphical boot menu interface and the firmware services it uses
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Settings
+ * PROJECT:     TimeOS (fork of LiberNT) Settings
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Boot loader pages and self-test over the system Boot Configuration Data store
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
@@ -26,7 +26,7 @@
 #define BCD_DEVICE_BOOT    5
 #define BCD_DEVICE_PARTITION 6
 #define BCD_STYLE_MBR      1
-#define SELFTEST_KEY       L"SOFTWARE\\LiberNT\\BootLoaderSelfTest"
+#define SELFTEST_KEY       L"SOFTWARE\\TimeOS\\BootLoaderSelfTest"
 #define SELFTEST_TOKEN     L"BLSELFTEST"
 
 extern "C" LONG NTAPI NtDeleteKey(HANDLE KeyHandle);
@@ -367,7 +367,7 @@ Commit(HKEY root, DWORD error)
 static DWORD
 OpenStore(HKEY *root)
 {
-    static const LPCWSTR StorePaths[] = { L"\\EFI\\LiberNT\\Boot\\BCD", L"\\Boot\\BCD" };
+    static const LPCWSTR StorePaths[] = { L"\\EFI\\TimeOS\\Boot\\BCD", L"\\Boot\\BCD" };
     std::wstring partition, file;
     LSTATUS error;
 

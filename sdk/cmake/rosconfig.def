@@ -254,7 +254,7 @@ config BOOTLOADER_HTTP_BOOT_URL
     default ""
     depends ARCH!=ppc
     help
-      Adds a "LiberNT (HTTP boot)" entry to the boot manager of the disk
+      Adds a "TimeOS (HTTP boot)" entry to the boot manager of the disk
       image. Its loader takes an address from DHCP on the firmware's
       network adapter, downloads the live image from this http:// URL,
       whose host is an IPv4 address, and starts it as a RAM disk. Empty

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT WDDM Null/Software GPU Miniport
+ * PROJECT:     TimeOS (fork of LiberNT) WDDM Null/Software GPU Miniport
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     DMA command scheduling DDIs for softgpu.sys.
  *              Implements SubmitCommand, PreemptCommand, BuildPagingBuffer,

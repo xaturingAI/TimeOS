@@ -4,7 +4,7 @@ LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
 
 IDD_SETUPFRAME DIALOGEX 0, 0, 420, 240
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "Installation de LiberNT"
+CAPTION "Installation de TimeOS"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_FRAME_TITLE, 120, 10, 290, 14, SS_NOPREFIX
@@ -71,7 +71,7 @@ BEGIN
     LTEXT "", IDC_STORAGEINFO, 0, 2, 290, 18, SS_NOPREFIX
     AUTORADIOBUTTON "&Agrandir le lecteur C: maintenant et redémarrer", IDC_EXPANDNOW, 0, 28, 290, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "&Pas maintenant", IDC_EXPANDLATER, 0, 42, 290, 10
-    LTEXT "LiberNT redémarre une fois pour terminer, puis cette configuration s'ouvre à nouveau.", IDC_STATIC, 0, 60, 290, 18
+    LTEXT "TimeOS redémarre une fois pour terminer, puis cette configuration s'ouvre à nouveau.", IDC_STATIC, 0, 60, 290, 18
     LTEXT "Vous pouvez aussi le faire plus tard : exécutez lntexpandstorage dans l'invite de commandes en tant qu'administrateur. Les composants proposés ensuite nécessitent plus de 1 Go d'espace libre.", IDC_STATIC, 0, 124, 290, 34
 END
 
@@ -92,7 +92,7 @@ BEGIN
     LTEXT "&Fuseau horaire :", IDC_STATIC, 0, 96, 95, 9
     COMBOBOX IDC_TIMEZONELIST, 100, 94, 190, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX "Passer automatiquement à l'&heure d'été", IDC_AUTODAYLIGHT, 100, 111, 190, 10, WS_TABSTOP
-    LTEXT "Ce compte est membre du groupe Administrateurs. Si vous laissez le mot de passe vide, LiberNT ouvre automatiquement une session sur ce compte.", IDC_STATIC, 0, 130, 290, 26
+    LTEXT "Ce compte est membre du groupe Administrateurs. Si vous laissez le mot de passe vide, TimeOS ouvre automatiquement une session sur ce compte.", IDC_STATIC, 0, 130, 290, 26
 END
 
 IDD_READYPAGE DIALOGEX 0, 0, 290, 160
@@ -100,7 +100,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT est en cours de développement. Utilisez-le pour l'évaluation et les tests, pas comme système d'exploitation principal. Il peut corrompre vos données ou endommager votre matériel.", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "TimeOS est en cours de développement. Utilisez-le pour l'évaluation et les tests, pas comme système d'exploitation principal. Il peut corrompre vos données ou endommager votre matériel.", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "J'ai &compris, et j'ai sauvegardé les données que je veux conserver.", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -160,14 +160,14 @@ BEGIN
     IDS_EXTEND_BUTTON "É&tendre"
     IDS_RESIZE_PENDING "Des modifications de partitions sont en attente. La réduction et l'extension prennent effet immédiatement : faites-les avant de créer, supprimer ou formater des partitions."
     IDS_RESIZE_FAILED "La partition n'a pas pu être redimensionnée."
-    IDS_CAPTION "Installation de LiberNT"
-    IDS_DRIVETITLE "Où voulez-vous installer LiberNT ?"
-    IDS_PROCESSTITLE "Installation de LiberNT"
-    IDS_PROCESSSUBTITLE "Préparation du disque, copie des fichiers, configuration de LiberNT et du chargeur de démarrage. Cela peut prendre quelques minutes."
-    IDS_ABORTSETUP "LiberNT n'est pas complètement installé sur votre ordinateur. Si vous quittez l'installation maintenant, vous devrez la relancer pour installer LiberNT. Voulez-vous vraiment quitter ?"
+    IDS_CAPTION "Installation de TimeOS"
+    IDS_DRIVETITLE "Où voulez-vous installer TimeOS ?"
+    IDS_PROCESSTITLE "Installation de TimeOS"
+    IDS_PROCESSSUBTITLE "Préparation du disque, copie des fichiers, configuration de TimeOS et du chargeur de démarrage. Cela peut prendre quelques minutes."
+    IDS_ABORTSETUP "TimeOS n'est pas complètement installé sur votre ordinateur. Si vous quittez l'installation maintenant, vous devrez la relancer pour installer TimeOS. Voulez-vous vraiment quitter ?"
     IDS_ABORTSETUP2 "Abandonner l'installation ?"
     IDS_NO_TXTSETUP_SIF "Impossible de trouver 'txtsetup.sif'.\nL'installation ne peut pas continuer."
-    IDS_FINISH_NO_REBOOT "Redémarrez votre ordinateur pour démarrer LiberNT. Ne démarrez plus à partir du support d'installation.\n\nCliquez sur Redémarrer pour redémarrer votre ordinateur immédiatement.\nCliquez sur Différer pour quitter l'installation et redémarrer votre ordinateur plus tard."
+    IDS_FINISH_NO_REBOOT "Redémarrez votre ordinateur pour démarrer TimeOS. Ne démarrez plus à partir du support d'installation.\n\nCliquez sur Redémarrer pour redémarrer votre ordinateur immédiatement.\nCliquez sur Différer pour quitter l'installation et redémarrer votre ordinateur plus tard."
     IDS_ABORT_NO_REBOOT "Cliquez sur Redémarrer pour redémarrer votre ordinateur immédiatement.\nCliquez sur Fermer pour quitter l'installation."
     IDS_INSTALLBTN "&Installer"
     IDS_RESTARTBTN "&Redémarrer"
@@ -179,12 +179,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_DISKSUBTITLE "Sélectionnez une partition ou un espace non alloué. Hormis Réduire et Étendre, rien n'est modifié avant le clic sur Installer."
-    IDS_ACCOUNTZONESUBTITLE "Vous vous connectez à LiberNT avec ce compte. LiberNT affiche l'heure du fuseau que vous sélectionnez."
+    IDS_ACCOUNTZONESUBTITLE "Vous vous connectez à TimeOS avec ce compte. TimeOS affiche l'heure du fuseau que vous sélectionnez."
     IDS_READYTITLE "Prêt à installer"
     IDS_READYSUBTITLE "Vérifiez vos choix. L'installation commence à modifier vos disques lorsque vous cliquez sur Installer."
-    IDS_DONETITLE "LiberNT est installé"
-    IDS_ABORTTITLE "LiberNT n'a pas été installé"
-    IDS_DONE_REBOOT "Votre ordinateur redémarre dans quelques secondes pour démarrer LiberNT. Ne démarrez plus à partir du support d'installation.\n\nCliquez sur Redémarrer pour redémarrer maintenant."
+    IDS_DONETITLE "TimeOS est installé"
+    IDS_ABORTTITLE "TimeOS n'a pas été installé"
+    IDS_DONE_REBOOT "Votre ordinateur redémarre dans quelques secondes pour démarrer TimeOS. Ne démarrez plus à partir du support d'installation.\n\nCliquez sur Redémarrer pour redémarrer maintenant."
     IDS_ABORT_REBOOT "L'installation ne s'est pas terminée. Votre ordinateur redémarre dans quelques secondes.\n\nCliquez sur Redémarrer pour redémarrer maintenant."
     IDS_BACKBTN "&Précédent"
     IDS_NEXTBTN "&Suivant"
@@ -215,21 +215,21 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DISK_SELECT "Sélectionnez l'emplacement où installer LiberNT."
+    IDS_DISK_SELECT "Sélectionnez l'emplacement où installer TimeOS."
     IDS_DISK_NO_REGION "Cet espace est trop petit pour contenir une nouvelle partition."
-    IDS_DISK_NOT_BASIC "LiberNT ne peut pas être installé sur cette partition. Sélectionnez une partition principale ou un espace non alloué."
-    IDS_DISK_NOT_FIRMWARE "Le microprogramme de cet ordinateur ne voit pas le disque sélectionné : LiberNT risque de ne pas pouvoir démarrer à partir de celui-ci.\n\nCliquez sur OK pour l'utiliser quand même."
-    IDS_DISK_NEW_SYSTEM "Pour que toutes les fonctionnalités de LiberNT fonctionnent correctement, l'installation crée aussi des partitions pour les fichiers système."
+    IDS_DISK_NOT_BASIC "TimeOS ne peut pas être installé sur cette partition. Sélectionnez une partition principale ou un espace non alloué."
+    IDS_DISK_NOT_FIRMWARE "Le microprogramme de cet ordinateur ne voit pas le disque sélectionné : TimeOS risque de ne pas pouvoir démarrer à partir de celui-ci.\n\nCliquez sur OK pour l'utiliser quand même."
+    IDS_DISK_NEW_SYSTEM "Pour que toutes les fonctionnalités de TimeOS fonctionnent correctement, l'installation crée aussi des partitions pour les fichiers système."
     IDS_DISK_FORMAT_WARN "Si vous formatez cette partition, toutes les données qu'elle contient seront perdues. Sauvegardez d'abord les fichiers que vous voulez conserver."
-    IDS_DISK_FORMAT_NTFS "LiberNT s'installe sur NTFS. L'installation formate cette partition, et toutes les données qu'elle contient seront perdues."
-    IDS_DISK_FORMAT_EXISTING "Cette partition contient déjà une installation de Windows ou de LiberNT. L'installation la formate, et toutes les données qu'elle contient seront perdues. Sélectionnez une autre partition pour la conserver."
+    IDS_DISK_FORMAT_NTFS "TimeOS s'installe sur NTFS. L'installation formate cette partition, et toutes les données qu'elle contient seront perdues."
+    IDS_DISK_FORMAT_EXISTING "Cette partition contient déjà une installation de Windows ou de TimeOS. L'installation la formate, et toutes les données qu'elle contient seront perdues. Sélectionnez une autre partition pour la conserver."
     IDS_DISK_ERASE_WARN "Toutes les partitions du disque %lu, ainsi que toutes leurs données, sont supprimées au début de l'installation."
     IDS_NEWPART_RANGE "&Taille en Mo (jusqu'à %I64u) :"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_READY_TARGET "LiberNT est installé sur %s (%s)."
+    IDS_READY_TARGET "TimeOS est installé sur %s (%s)."
     IDS_READY_ERASE "Le disque %lu est effacé."
     IDS_READY_DELETE "%s est supprimée."
     IDS_READY_CREATE "%s (%s) est créée et formatée en %s."
@@ -241,12 +241,12 @@ BEGIN
     IDS_READY_LANGUAGE "Langue et région : %s"
     IDS_READY_KEYBOARD "Clavier : %s"
     IDS_LANGUAGETITLE "Choisissez votre langue et votre clavier"
-    IDS_LANGUAGESUBTITLE "L'installation et LiberNT utilisent cette langue et son format de date, d'heure, de nombre et de monnaie."
+    IDS_LANGUAGESUBTITLE "L'installation et TimeOS utilisent cette langue et son format de date, d'heure, de nombre et de monnaie."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_INSTALL_FAILED "LiberNT n'a pas pu être installé"
+    IDS_INSTALL_FAILED "TimeOS n'a pas pu être installé"
     IDS_INSTALL_STEP_FAILED "%s\nL'étape a échoué avec l'état 0x%08lx."
     IDS_FORMAT_FAILED "L'installation n'a pas pu formater %s en %s.\n%s"
     IDS_CHECK_FAILED "L'installation a trouvé sur %s des erreurs qu'elle n'a pas pu réparer (état 0x%08lx). L'installation continue."
@@ -256,12 +256,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_OOBE_REGIONTITLE "Choisissez votre langue et votre clavier"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT utilise cette langue, son format de date, d'heure, de nombre et de monnaie, et ce clavier pour la saisie."
+    IDS_OOBE_REGIONSUBTITLE "TimeOS utilise cette langue, son format de date, d'heure, de nombre et de monnaie, et ce clavier pour la saisie."
     IDS_APPSTITLE "Composants nécessaires à vos programmes"
-    IDS_APPSSUBTITLE "LiberNT les télécharge auprès de leurs éditeurs et les installe pour tous les comptes."
+    IDS_APPSSUBTITLE "TimeOS les télécharge auprès de leurs éditeurs et les installe pour tous les comptes."
     IDS_APPS_COL_NAME "Composant"
     IDS_APPS_COL_SOURCE "Téléchargé depuis"
-    IDS_OOBE_FINISHTITLE "Préparation de LiberNT"
+    IDS_OOBE_FINISHTITLE "Préparation de TimeOS"
     IDS_OOBE_FINISHSUBTITLE "Cela peut prendre quelques minutes. Laissez votre ordinateur allumé."
     IDS_OOBE_APPLY_REGION "Application de votre langue et de votre clavier..."
     IDS_OOBE_APPLY_TIMEZONE "Réglage du fuseau horaire..."
@@ -271,14 +271,14 @@ BEGIN
     IDS_OOBE_INSTALLING "Installation de %s..."
     IDS_OOBE_APP_FAILED "%s: %s (%s)"
     IDS_OOBE_APPS_FAILED "Certains composants n'ont pas été installés"
-    IDS_OOBE_ACCOUNT_FAILED "LiberNT n'a pas pu créer votre compte (erreur %lu). LiberNT ouvre une session sur le compte Utilisateur intégré à la place."
+    IDS_OOBE_ACCOUNT_FAILED "TimeOS n'a pas pu créer votre compte (erreur %lu). TimeOS ouvre une session sur le compte Utilisateur intégré à la place."
     IDS_OOBE_UNKNOWN_ERROR "Erreur inconnue"
     IDS_OOBE_STORAGETITLE "Utiliser tout votre espace de stockage"
-    IDS_OOBE_STORAGESUBTITLE "LiberNT peut agrandir le lecteur C: jusqu'à remplir le périphérique de stockage d'où il s'exécute."
+    IDS_OOBE_STORAGESUBTITLE "TimeOS peut agrandir le lecteur C: jusqu'à remplir le périphérique de stockage d'où il s'exécute."
     IDS_OOBE_STORAGE_INFO "Le lecteur C: fait %I64u Mo, dont %I64u Mo libres. Le reste du périphérique de stockage n'est pas encore utilisé."
-    IDS_OOBE_EXPAND_RESTART "LiberNT redémarre pour agrandir le lecteur C:"
-    IDS_OOBE_EXPAND_RESTART_TEXT "Le lecteur C: s'agrandit pour remplir le périphérique de stockage, puis LiberNT redémarre. Cette configuration s'ouvre à nouveau après le redémarrage."
-    IDS_OOBE_EXPAND_FAILED "LiberNT n'a pas pu agrandir le lecteur C: (code de sortie de lntexpandstorage : %lu). La configuration continue ; vous pourrez réessayer plus tard avec lntexpandstorage dans l'invite de commandes."
+    IDS_OOBE_EXPAND_RESTART "TimeOS redémarre pour agrandir le lecteur C:"
+    IDS_OOBE_EXPAND_RESTART_TEXT "Le lecteur C: s'agrandit pour remplir le périphérique de stockage, puis TimeOS redémarre. Cette configuration s'ouvre à nouveau après le redémarrage."
+    IDS_OOBE_EXPAND_FAILED "TimeOS n'a pas pu agrandir le lecteur C: (code de sortie de lntexpandstorage : %lu). La configuration continue ; vous pourrez réessayer plus tard avec lntexpandstorage dans l'invite de commandes."
     IDS_OOBE_APPS_SPACE "Les composants sélectionnés nécessitent environ %lu Mo. Le lecteur C: dispose de %I64u Mo libres."
     IDS_OOBE_APPS_NOSPACE "Espace libre insuffisant pour les composants sélectionnés"
     IDS_OOBE_APPS_NOSPACE_TEXT "Ils nécessitent environ %lu Mo, et le lecteur C: dispose de %I64u Mo libres. Décochez des cases pour continuer. Pour les installer plus tard, agrandissez le lecteur C: avec lntexpandstorage dans l'invite de commandes, puis exécutez %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
@@ -327,7 +327,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_ACCOUNTTITLE "Nommez votre ordinateur et créez votre compte"
-    IDS_CONFIGURE_SYSTEM "Configuration de LiberNT..."
+    IDS_CONFIGURE_SYSTEM "Configuration de TimeOS..."
     IDS_CONFIG_FOLDERS "Création des dossiers système et des dossiers de profil"
     IDS_CONFIG_DEVICES "Installation des classes de périphériques"
     IDS_CONFIG_NETWORK "Installation des protocoles réseau"
@@ -368,7 +368,7 @@ BEGIN
     LTEXT "", IDC_TYPE_WINSIZE, 12, 57, 136, 9, SS_NOPREFIX
     RTEXT "", IDC_TYPE_LNTSIZE, 148, 57, 136, 9, SS_NOPREFIX
     LTEXT "Démarrer par défaut :", IDC_TYPE_DEFAULT_LABEL, 12, 73, 62, 9
-    AUTORADIOBUTTON "&LiberNT", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&TimeOS", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_TYPE_DEFAULT_WINDOWS, 150, 72, 120, 10
     ICON "", IDC_TYPE_WARNICON, 12, 87, 10, 10, SS_ICON | SS_REALSIZEIMAGE
     LTEXT "", IDC_TYPE_WARNING, 28, 87, 262, 36, SS_NOPREFIX
@@ -378,21 +378,21 @@ END
 STRINGTABLE
 BEGIN
     IDS_TYPETITLE "Type d'installation"
-    IDS_TYPESUBTITLE "Choisissez comment LiberNT partage cet ordinateur."
+    IDS_TYPESUBTITLE "Choisissez comment TimeOS partage cet ordinateur."
     IDS_TYPE_FOUND "Cet ordinateur contient %s sur %s."
-    IDS_TYPE_ALONGSIDE "Installer LiberNT &à côté de %s"
+    IDS_TYPE_ALONGSIDE "Installer TimeOS &à côté de %s"
     IDS_TYPE_SPLITSIZE "%s: %s"
     IDS_TYPE_SHRINKNOTE "Faites glisser le curseur pour partager l'espace. %s conserve ses programmes et ses fichiers. Sa partition est réduite dès que vous cliquez sur Suivant."
     IDS_TYPE_HIBERNATED "%s est en veille prolongée ou a été arrêté avec le démarrage rapide : sa partition ne peut pas être redimensionnée sans risque. Démarrez %s, choisissez Redémarrer dans le menu Démarrer, puis relancez l'installation. Vous pouvez aussi désactiver le démarrage rapide dans Panneau de configuration > Options d'alimentation."
-    IDS_TYPE_NOSPACE "%s n'a pas assez d'espace libre pour faire de la place à LiberNT, qui nécessite au moins %I64u Go. Libérez de l'espace, ou choisissez Autre chose."
-    IDS_TYPE_NORESIZE "La partition de %s ne peut pas être redimensionnée. Choisissez Autre chose pour installer LiberNT ailleurs."
-    IDS_TYPE_PLANNED "%s a été redimensionné à %s. LiberNT sera installé dans la nouvelle partition de %s."
-    IDS_TYPE_WARNING "%s démarre par défaut. Pour démarrer LiberNT, ouvrez le menu de démarrage de l'ordinateur pendant son démarrage, généralement avec F12, F11, F9 ou Échap, et choisissez LiberNT Boot Manager. Dans Windows, vous pouvez aussi utiliser Paramètres > Système > Récupération > Démarrage avancé > Utiliser un périphérique."
+    IDS_TYPE_NOSPACE "%s n'a pas assez d'espace libre pour faire de la place à TimeOS, qui nécessite au moins %I64u Go. Libérez de l'espace, ou choisissez Autre chose."
+    IDS_TYPE_NORESIZE "La partition de %s ne peut pas être redimensionnée. Choisissez Autre chose pour installer TimeOS ailleurs."
+    IDS_TYPE_PLANNED "%s a été redimensionné à %s. TimeOS sera installé dans la nouvelle partition de %s."
+    IDS_TYPE_WARNING "%s démarre par défaut. Pour démarrer TimeOS, ouvrez le menu de démarrage de l'ordinateur pendant son démarrage, généralement avec F12, F11, F9 ou Échap, et choisissez TimeOS Boot Manager. Dans Windows, vous pouvez aussi utiliser Paramètres > Système > Récupération > Démarrage avancé > Utiliser un périphérique."
     IDS_TYPE_CONFIRM_TITLE "Redimensionner %s maintenant ?"
-    IDS_TYPE_CONFIRM "%s passe de %s à %s immédiatement, avant le reste de l'installation, et LiberNT obtient %s. Assurez-vous d'avoir sauvegardé les fichiers que vous voulez conserver."
+    IDS_TYPE_CONFIRM "%s passe de %s à %s immédiatement, avant le reste de l'installation, et TimeOS obtient %s. Assurez-vous d'avoir sauvegardé les fichiers que vous voulez conserver."
     IDS_TYPE_WINDOWS11 "Windows 11"
     IDS_TYPE_WINDOWS10 "Windows 10"
     IDS_TYPE_WINDOWS "Windows"
     IDS_READY_DEFAULTOS "Démarre par défaut : %s"
-    IDS_TYPE_LIBERNT "LiberNT"
+    IDS_TYPE_LIBERNT "TimeOS"
 END

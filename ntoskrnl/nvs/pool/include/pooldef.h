@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Pool Allocator
+ * PROJECT:     TimeOS (fork of LiberNT) Pool Allocator
  * FILE:        ntoskrnl/nvs/pool/include/pooldef.h
  * PURPOSE:     Pool allocator types and constants
  *

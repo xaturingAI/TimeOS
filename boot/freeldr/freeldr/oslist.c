@@ -286,7 +286,7 @@ InitOperatingSystemList(
         Items[i].StartupProfile = 0;
         Items[i].MenuIcon = UiMenuIconNone;
         if (IniReadSettingByName(SectionId, "BootLogo", TempBuffer, sizeof(TempBuffer)) &&
-            !_stricmp(TempBuffer, "LiberNT"))
+            !_stricmp(TempBuffer, "TimeOS"))
             Items[i].MenuIcon = UiMenuIconLiberNT;
         Items[i].AdvBootOptsDesc[0] = 0;
         Items[i].SectionId = SectionId;

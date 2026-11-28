@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Display Driver Model
+ * PROJECT:     TimeOS (fork of LiberNT) Display Driver Model
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Private monitor.sys <-> dxgkrnl monitor child request
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>

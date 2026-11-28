@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT NT Virtual Memory Subsystem
+ * PROJECT:     TimeOS (fork of LiberNT) NT Virtual Memory Subsystem
  * FILE:        ntoskrnl/nvs/nt/ntprotect.c
  * PURPOSE:     NT virtual memory protection conversion and validation
  *

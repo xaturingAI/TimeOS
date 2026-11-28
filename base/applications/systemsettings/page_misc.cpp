@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Settings
+ * PROJECT:     TimeOS (fork of LiberNT) Settings
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Gaming, accessibility, privacy and updates pages
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
@@ -323,7 +323,7 @@ AddMouseKeys(PageBuilder &page)
 }
 
 #define APPEARANCE_SCHEMES_KEY L"Control Panel\\Appearance\\New Schemes"
-#define LIBERNT_SETTINGS_KEY L"Software\\LiberNT\\Settings"
+#define LIBERNT_SETTINGS_KEY L"Software\\TimeOS\\Settings"
 #define THEME_MANAGER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager"
 
 static const UINT ContrastSchemes[] = { 4, 5, 6, 7 };

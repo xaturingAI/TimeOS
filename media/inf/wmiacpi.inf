@@ -41,7 +41,7 @@ LoadOrderGroup = Extended Base
 
 [Strings]
 ; Non-localizable
-ReactOS = "LiberNT Project"
+ReactOS = "TimeOS Project"
 
 ; Localizable
 GenericMfg = "(Generic system devices)"

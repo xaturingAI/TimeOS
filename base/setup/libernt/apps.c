@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Setup
+ * PROJECT:     TimeOS (fork of LiberNT) Setup
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     First-boot components: table, download, verification and installation
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
@@ -632,7 +632,7 @@ InstallOobeApp(
     }
 
     if (!GetTempPathW(ARRAYSIZE(Folder), Folder) ||
-        FAILED(StringCchCatW(Folder, ARRAYSIZE(Folder), L"LiberNT Components")) ||
+        FAILED(StringCchCatW(Folder, ARRAYSIZE(Folder), L"TimeOS Components")) ||
         FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, App->File)))
     {
         App->Result = ERROR_BUFFER_OVERFLOW;

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Winlogon and Userinit
+ * PROJECT:     TimeOS (fork of LiberNT) Winlogon and Userinit
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Shared names for the user desktop ready handoff
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>

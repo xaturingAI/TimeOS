@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Boot Manager
+ * PROJECT:     TimeOS (fork of LiberNT) Boot Manager
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Centered graphical boot menus and dialogs
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
@@ -356,12 +356,12 @@ BootUiBrand(VOID)
     ULONG Scale = BootUiHeight < 600 ? 2 : 1;
     ULONG Width = 48 / Scale, Height = 42 / Scale;
     ULONG Size = BootUiHeight < 600 ? 20 : 26;
-    ULONG TextWidth = BootUiTextWidth("LiberNT", Size, MAXULONG);
+    ULONG TextWidth = BootUiTextWidth("TimeOS", Size, MAXULONG);
     ULONG Left = (BootUiWidth - Width - 14 - TextWidth) / 2;
     ULONG Top = BootUiHeight < 600 ? 12 : 28;
     BootUiLogo(Left, Top, Scale);
     BootUiText(Left + Width + 14, Top + (Height - min(Height, Size)) / 2 - 1,
-               "LiberNT", Size, BOOTUI_TEXT, TextWidth, MAXULONG);
+               "TimeOS", Size, BOOTUI_TEXT, TextWidth, MAXULONG);
 }
 
 static VOID

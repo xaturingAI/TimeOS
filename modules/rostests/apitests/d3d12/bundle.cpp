@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT API tests
+ * PROJECT:     TimeOS (fork of LiberNT) API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Bundle restrictions and state inheritance (DirectX-Specs CPUEfficiency, ResourceBinding)
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>

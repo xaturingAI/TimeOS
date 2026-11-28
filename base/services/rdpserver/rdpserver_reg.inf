@@ -1,4 +1,4 @@
-; LiberNT RDP console server: start with the interactive desktop.
+; TimeOS RDP console server: start with the interactive desktop.
 ; The server exits at once unless rdpserver.ini sets enabled=1.
 
 [AddReg]

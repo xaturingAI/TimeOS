@@ -581,7 +581,7 @@ DelReg = registry.inf,DelReg
 AddReg = registry.inf,AddReg
 
 [Strings]
-cdname      = "LiberNT Installation Media"
-productname = "LiberNT"
+cdname      = "TimeOS Installation Media"
+productname = "TimeOS"
 
 ; EOF

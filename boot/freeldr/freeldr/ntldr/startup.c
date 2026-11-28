@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Boot Manager
+ * PROJECT:     TimeOS (fork of LiberNT) Boot Manager
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Startup settings and diagnostic boot options
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>

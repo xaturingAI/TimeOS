@@ -59,7 +59,7 @@ if [ -z "${QEMU_MODULE_DIR:-}" ]; then
 fi
 
 target=liberntimg
-image=${disk_image:-"$build_dir/LiberNT.img"}
+image=${disk_image:-"$build_dir/TimeOS.img"}
 if [ "$media" = iso ]; then
     target=bootcd
     image="$build_dir/bootcd.iso"

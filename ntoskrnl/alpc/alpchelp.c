@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Kernel
+ * PROJECT:     TimeOS (fork of LiberNT) Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Exported Advanced Local Procedure Call attribute helpers
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF

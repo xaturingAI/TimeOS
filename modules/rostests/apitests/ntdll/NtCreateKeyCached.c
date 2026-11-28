@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT API tests
+ * PROJECT:     TimeOS (fork of LiberNT) API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     NtCreateKey below a cached key that is waiting for delayed close
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>

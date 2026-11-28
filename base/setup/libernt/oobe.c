@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Setup
+ * PROJECT:     TimeOS (fork of LiberNT) Setup
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     First-boot setup of a preinstalled LiberNT
+ * PURPOSE:     First-boot setup of a preinstalled TimeOS
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -20,7 +20,7 @@
 #include <debug.h>
 
 #define OOBE_SKIPPED            1
-#define OOBE_DEFAULT_HIVE       L"LiberNT.FirstBoot.Default"
+#define OOBE_DEFAULT_HIVE       L"TimeOS.FirstBoot.Default"
 #define OOBE_APPLY_TIMEOUT      5000
 #define OOBE_DRIVERS_TIMEOUT    (15 * 60 * 1000)
 #define PM_APPLY_DONE           (WM_APP + 3)

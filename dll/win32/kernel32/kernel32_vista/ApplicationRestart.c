@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
+ * PROJECT:     TimeOS (fork of LiberNT) Win32 Base API
  * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Application restart registration support
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>

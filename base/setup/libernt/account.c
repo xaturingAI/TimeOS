@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Setup
+ * PROJECT:     TimeOS (fork of LiberNT) Setup
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Account and time zone page
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
@@ -37,7 +37,7 @@ GenerateComputerName(
     UINT i;
 
     srand(GetTickCount());
-    StringCchCopyW(Buffer, MAX_COMPUTERNAME_LENGTH + 1, L"LIBERNT-");
+    StringCchCopyW(Buffer, MAX_COMPUTERNAME_LENGTH + 1, L"TIMEOS-");
     for (i = (UINT)wcslen(Buffer); i < MAX_COMPUTERNAME_LENGTH; i++)
         Buffer[i] = Chars[rand() % (ARRAYSIZE(Chars) - 1)];
     Buffer[MAX_COMPUTERNAME_LENGTH] = UNICODE_NULL;
