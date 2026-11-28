@@ -1,180 +1,68 @@
-<p align="center">
-  <img src="media/graphics/branding/libernt-banner.png" width="480" alt="LiberNT">
-</p>
+# TimeOS
 
 > [!IMPORTANT]
-> TimeOS is a Fork of  LiberNT is in active development. The builds on the [Releases](https://github.com/LiberNT/LiberNT/releases) page are Debug pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
-> TimeOS mian Goal is get Linux packages working on A NT kernel Type, for Full Linux KernelAPI and Linux Kernel Drivers,  For full Desktop Env support such as wayland/xorg working,
-> There lots more plans to see what can turly be done on a Nt type kernel and building on Top, it we aim to still keep up with Windows 11 Compatible at the core of The OS why,
-> getting Linux Compatible as well  and more OS plan 
+> **TimeOS is a fork of [LiberNT](https://github.com/LiberNT/LiberNT)**, the free NT
+> operating system started by [Ahmed Arif](https://github.com/ahmedarif193). TimeOS is its own
+> operating system with its own goals and does not contribute back to LiberNT. All LiberNT
+> code keeps its authors' copyright notices.
 
-<div align="center">
+> [!WARNING]
+> TimeOS is in active development. Run it in a virtual machine or on spare hardware, not on
+> a computer you depend on.
 
-# [LiberNT](https://libernt.com)
-### A free NT operating system
+TimeOS is an open-source operating system built on the NT 10.0 kernel from LiberNT, reshaped
+into an **NT-Unix kernel**: NT underneath, with the openness and freedom Linux users expect.
+It aims to run software from three worlds natively, side by side:
 
-**Built out of love for the NT architecture. Windows® 11 compatible, for amd64, arm64 and riscv64.**
+- **Windows (NT 10.0 / Windows 11) programs and games**, including 32-bit programs, through
+  the native NT personality.
+- **Unmodified Linux programs and packages**, run directly as ELF processes (never wrapped
+  in an EXE), with bash, the standard Linux userland, and later Wayland, Xwayland, Xorg and
+  a full desktop such as KDE Plasma with a Linux login manager.
+- **Mac OS X applications** later: Mach-O, the Objective-C runtime, Cocoa/AppKit, Quartz
+  and the Swift runtime, all as open reimplementations.
 
-[![Build](https://img.shields.io/github/actions/workflow/status/LiberNT/LiberNT/build.yml?branch=main-nt10&label=Build&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/LiberNT/LiberNT/actions/workflows/build.yml)
-[![License: GPL 3.0](https://img.shields.io/badge/License-GPL_3.0-0161B6?style=for-the-badge&logo=gnu&logoColor=white)](#license)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/BpcKg7FZ2)
-[![Matrix](https://img.shields.io/badge/Matrix-%23libernt-000000?style=for-the-badge&logo=matrix&logoColor=white)](https://matrix.to/#/#libernt:matrix.org)
+TimeOS starts with a custom **Dinit** init system that also fronts NT services. The goal is
+complete user freedom: install Linux packages easily, pick your desktop environment, login
+screen, and later your init system, while NT services keep working underneath.
 
-<img src="https://img.shields.io/github/repo-size/LiberNT/LiberNT?style=flat-square&color=blue" alt="Repo Size">
-<img src="https://img.shields.io/github/stars/LiberNT/LiberNT?style=flat-square&color=yellow" alt="Stars">
-<img src="https://img.shields.io/github/forks/LiberNT/LiberNT?style=flat-square&color=lightgrey" alt="Forks">
-<img src="https://img.shields.io/github/last-commit/LiberNT/LiberNT/main-nt10?style=flat-square&color=green" alt="Last Commit">
-<img src="https://img.shields.io/github/issues/LiberNT/LiberNT?style=flat-square&color=orange" alt="Issues">
+## What works today
 
-<br>
-
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
-
-</div>
-
-## Sponsors
-
-<p align="center">
-  <a href="https://github.com/sponsors/ahmedarif193">
-    <img src="https://img.shields.io/badge/Sponsor-LiberNT-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor LiberNT">
-  </a>
-</p>
-
----
-
-<p align="center">
-  <img width="1000" alt="The LiberNT desktop on arm64" src="media/graphics/screenshots/libernt-desktop-arm64.png">
-</p>
-
-<p align="center"><sub>The LiberNT desktop on arm64, from build nt10.0-043-2555 in QEMU</sub></p>
-
----
-
-LiberNT is a free NT operating system. The name says it: *liber* is Latin for **free**. It targets **Windows® 11 compatibility**, with room for freestyle and experimental features.
-
-LiberNT brings extensive work on kernel-space components and drivers, aimed at stability and modern hardware, and it focuses on 64-bit platforms: **amd64, arm64 and riscv64**.
-
-Our goal is a system that stays maintainable in the long run: **stable, reliable and efficient**, running on embedded devices too, and able to support every feature a modern operating system should have.
-
-> [!NOTE]
-> New to NT? **NT** is the architecture behind every modern version of Windows: its kernel, driver model and system services. LiberNT is a free operating system built on that architecture, and Windows 11 is the reference it measures itself against.
-
----
-
-## Table of Contents
-
-- [What LiberNT Includes](#what-libernt-includes)
-- [Supported Platforms](#supported-platforms)
-- [Getting Started](#getting-started)
-  - [Step 1: Download a Build](#step-1-download-a-build)
-  - [Step 2: Boot It](#step-2-boot-it)
-  - [Step 3: Install LiberNT](#step-3-install-libernt)
-- [Building LiberNT Yourself](#building-libernt-yourself)
-- [Build Hosts](#build-hosts)
-- [Project Structure](#project-structure)
-- [Contributing](#contributing)
-- [Use of AI](#use-of-ai)
-- [License](#license)
-- [About](#about)
-
----
-
-## What LiberNT Includes
-
-LiberNT brings modern hardware and platforms to the NT architecture.
-
-| Feature | What it means for you |
+| Area | Status |
 | --- | --- |
-| **64-bit first** | The kernel, HAL and FreeLoader run on amd64, arm64 and riscv64. |
-| **UEFI boot** | Boots on UEFI firmware, with a GOP framebuffer and early display support. The preinstalled disk boots with UEFI or BIOS. |
-| **Modern buses and storage** | PCIe, PCI, Plug and Play, USB with xHCI, SD/eMMC, and storage and bus drivers. |
-| **Board support** | Real boards, including the Raspberry Pi and its RP1 I/O controller. |
-| **The Windows 11 driver model** | Windows 11 (NT10) compatibility and driver-model work, checked against Windows 11 itself. |
-| **Graphics and x86 apps on Arm** | The graphics driver model with Mesa, and WoW64 with FEX, are build options you can switch on. |
-| **LiberNT Setup** | Lists drives the way Windows Setup does, creates, deletes, formats, shrinks and extends partitions, and installs LiberNT on NTFS with the EFI system partition it needs. |
-| **Your own build** | `menuconfig` lets you choose the target, compiler and build type, and switch features on or off. |
+| Windows programs | The NT 10.0 personality from LiberNT: desktop, setup, Win32 programs |
+| Linux programs | Static and dynamic ELF (musl and glibc), `fork`/`exec`, signals, pipes, job control, ptys, sockets, netlink and udev |
+| Linux userland | bash, busybox, Alpine Linux root with `apk` over HTTPS; `htop` and `nano` tested by hand |
+| Init | Dinit, with a front end for NT services |
+| Storage | NVMe install and boot (tested in QEMU), AHCI/SATA, USB storage |
+| Graphics | Firmware framebuffer and the WDDM stack from LiberNT; Wayland/DRM work is next |
 
-> [!TIP]
-> Each build on the [Releases](https://github.com/LiberNT/LiberNT/releases) page lists what changed since the previous one.
+Details: [docs/STATUS.md](docs/STATUS.md) (latest work), [docs/LINUX_COMPAT.md](docs/LINUX_COMPAT.md)
+(Linux system call matrix), [docs/HARDWARE.md](docs/HARDWARE.md) (real hardware) and
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
----
+## Building TimeOS
 
-## Supported Platforms
-
-| Architecture | Prebuilt images | Build from source | Notes |
-| --- | :---: | :---: | --- |
-| **amd64** | ✓ | ✓ | Clang (default) or GCC |
-| **arm64** | ✓ | ✓ | Includes Raspberry Pi support |
-| **riscv64** | ✓ | ✓ | A separate image is built for JH7110 boards |
-| **i386** | | ✓ | 32-bit x86 |
-
-Release builds also include PowerPC images.
-
----
-
-## Getting Started
-
-### Step 1: Download a Build
-
-Every build on the [Releases](https://github.com/LiberNT/LiberNT/releases) page comes as one ZIP file per image and architecture:
-
-| File | What it is |
-| --- | --- |
-| `bootcd-iso-…-<arch>-…zip` | `bootcd.iso`, a CD image that runs LiberNT or starts LiberNT Setup |
-| `LiberNT-img-…-<arch>-…zip` | `LiberNT.img`, a disk with LiberNT already installed |
-| `LiberNT-vhd-…-<arch>-…zip` | `LiberNT.vhd`, the same preinstalled disk for VHD-based virtual machines |
-
-> [!NOTE]
-> These are Clang Debug builds, made by GitHub Actions from the `main-nt10` branch.
-
-### Step 2: Boot It
-
-The quickest way to try LiberNT is the preinstalled disk:
-
-1. Unzip `LiberNT.img` (or `LiberNT.vhd`)
-2. Start it in a virtual machine such as **QEMU**, or use the VHD in **Hyper-V** or **VirtualBox**
-3. Or write `LiberNT.img` to a USB drive or an SD card and boot the machine from it. It boots with UEFI or BIOS
-
-> [!CAUTION]
-> Writing `LiberNT.img` to a USB drive or an SD card erases everything on it. Double-check the target device first.
-
-### Step 3: Install LiberNT
-
-Boot `bootcd.iso` in a virtual machine or on a PC, and follow the instructions of **LiberNT Setup**.
-
-The preinstalled disk also carries LiberNT Setup. Run `C:\<architecture>\libernt.exe`, for example `C:\arm64\libernt.exe`, to install LiberNT on another disk from the running system.
-
-> [!CAUTION]
-> Setup can delete and format partitions. Back up anything important on the target disk before you install.
-
-See [INSTALL.md](INSTALL.md) for the full installation guide.
-
----
-
-## Building LiberNT Yourself
-
-LiberNT builds with RosBE, a cross-build toolchain. The steps below work on Linux and macOS, and on Windows through WSL2.
+TimeOS builds with RosBE, the cross-build toolchain LiberNT uses. The steps work on Linux and
+macOS, and on Windows through WSL2.
 
 ### 1. Install the toolchain
 
-You need Git, CMake, Ninja and a C/C++ compiler for your own machine. RosBE adds the compilers that build LiberNT.
+You need Git, CMake, Ninja, Flex, Bison and a C/C++ compiler for your own machine. RosBE adds
+the cross compilers (prebuilt by the LiberNT project):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
 ```
 
-> [!TIP]
-> On Windows, we suggest WSL2. Install it with `wsl --install`, open the Linux terminal it adds, and follow the Linux steps there. Keep the source inside the Linux file system rather than under `/mnt/c`, where builds run slower.
-
 ### 2. Get the source
 
 ```sh
-git clone https://github.com/LiberNT/LiberNT.git
-cd LiberNT
+git clone https://github.com/xaturingAI/TimeOS.git
+cd TimeOS
 ```
 
-> [!NOTE]
-> The first configure run also fetches the submodule and external sources the build needs.
+The first configure run also fetches the submodules and external sources the build needs.
 
 ### 3. Configure
 
@@ -182,134 +70,93 @@ cd LiberNT
 ./configure.sh
 ```
 
-With no options, this sets up an AMD64 Debug build with Clang in the folder `output-Clang-amd64-debug`. The folder name always follows the pattern `output-<compiler>-<architecture>-<debug|release>`.
+With no options, this sets up an AMD64 Debug build with Clang in `output-Clang-amd64-debug`.
 
 | Option | What it does |
 | --- | --- |
-| `-a`, `--arch <arch>` | Chooses the target architecture: `amd64` (default), `i386`, `arm64` or `riscv64`. |
-| `--clang` | Builds with Clang/LLVM from RosBE. This is the default. |
-| `--gcc` | Builds with GCC from RosBE instead of Clang. The macOS RosBE does not include GCC. |
-| `-r`, `--release` | Makes an optimized Release build. Without it you get a Debug build, which is easier to debug. |
-| `menuconfig` | Opens a menu to choose optional components first. Your choices are kept in the output folder. |
-| `makefiles` | Uses `make` instead of Ninja. |
-| `--no-feeds-update` | Skips fetching the external sources listed in `feeds.conf`, for example when offline. |
-| `-D<name>=<value>` | Passes a setting straight to CMake. |
+| `-a`, `--arch <arch>` | Target architecture: `amd64` (default), `i386`, `arm64` or `riscv64` |
+| `--clang` / `--gcc` | Compiler from RosBE (Clang is the default) |
+| `-r`, `--release` | Optimized Release build instead of Debug |
+| `menuconfig` | Choose optional components first (see below) |
+| `--no-feeds-update` | Skip fetching the external sources in `feeds.conf` |
+| `-D<name>=<value>` | Pass a setting straight to CMake |
 
-For example:
-
-```sh
-./configure.sh -a arm64              # ARM64 Debug build with Clang
-./configure.sh -a i386 --gcc         # 32-bit x86 build with GCC
-./configure.sh -a amd64 --release    # optimized AMD64 build
-```
-
-For a more personalized build, add `menuconfig`:
+Like the Linux kernel, TimeOS is configured in a menu:
 
 ```sh
 ./configure.sh menuconfig
 ```
 
-It opens a menu, much like the Linux kernel's, where you choose the target, compiler and build type, and switch features on or off: code generation and tuning, graphics driver model and Mesa, WoW64 and FEX, kernel debugging, test runs and more. Press `?` on any option for help, `S` to save and `Q` to quit. Your choices are saved in the output folder and used every time you configure it again.
+Every TimeOS subsystem is an option there: the Linux personality and its limits, Dinit, the
+Linux base packages, hardware drivers (for example the NVMe driver), graphics, WoW64 and more.
+Press `?` on any option for help, `S` to save and `Q` to quit.
 
 ### 4. Build
 
-Go to the output folder and run Ninja with the target you want:
-
 ```sh
 cd output-Clang-amd64-debug
-ninja liberntimg
+ninja bootcd
 ```
 
 | Command | Creates | Use it to |
 | --- | --- | --- |
-| `ninja bootcd` | `bootcd.iso` | Install LiberNT from a CD image, in a virtual machine or on a PC. |
-| `ninja liberntimg` | `LiberNT.img` | Boot a disk with LiberNT already installed. Start it in a virtual machine such as QEMU, or write it to a USB drive or SD card. It boots with UEFI or BIOS. |
-| `ninja liberntvhd` | `LiberNT.vhd` | Use the same preinstalled disk in virtual machines that take VHD disks, such as Hyper-V and VirtualBox. |
+| `ninja bootcd` | `bootcd.iso` | Run TimeOS live, or start TimeOS Setup and install it on a disk |
+| `ninja liberntimg` | `TimeOS.img` | Boot a disk with TimeOS already installed (UEFI or BIOS) |
+| `ninja liberntvhd` | `TimeOS.vhd` | The same preinstalled disk for VHD-based virtual machines |
 
-Each target builds everything it needs first, and the files are written to the output folder.
+### 5. Test
 
----
-
-## Build Hosts
-
-| Host | Compilers | Notes |
-| --- | --- | --- |
-| **Linux** x86_64 / aarch64 | Clang and GCC | The full RosBE toolchain |
-| **macOS** Intel / Apple Silicon | Clang | RosBE has no GCC build for macOS |
-| **Windows** | Clang and GCC | Through WSL2, following the Linux steps |
-
-On every host, install Git, CMake, Ninja, Flex and Bison from your package manager. RosBE provides only the cross compilers. Prebuilt toolchains live in [LiberNT/libernt-build-toolchain](https://github.com/LiberNT/libernt-build-toolchain).
-
----
-
-## Project Structure
-
-```text
-LiberNT/
-├── base/            # Applications, services, setup and the shell
-├── boot/            # FreeLoader, boot data and boot images
-├── bootloader/      # Boot manager, Windows loader, UEFI and Open Firmware support
-├── dll/             # User-mode DLLs, including ntdll and the Win32 libraries
-├── drivers/         # Kernel-mode drivers: buses, storage, file systems, network, input and more
-├── hal/             # Hardware abstraction layers for x86, Arm, Arm64, PowerPC and RISC-V
-├── media/           # Fonts, themes, INF files, sounds and branding
-├── modules/         # Optional applications, tests and wallpapers
-├── ntoskrnl/        # The NT kernel and executive
-├── sdk/             # Headers, libraries and build tools
-├── submodules/      # Recipes and patches for external components
-├── subsystems/      # CSRSS and the Windows subsystem
-├── win32ss/         # win32k, USER, GDI and display drivers
-├── configure.sh     # Sets up a build on Linux, macOS and WSL2
-└── configure.cmd    # Sets up a build on Windows
+```sh
+tests/linux-abi/run.sh          # Linux personality suite in QEMU
+tests/alpine/run.sh             # Alpine root and apk against the real mirror
 ```
 
----
+See [INSTALL.md](INSTALL.md) for installing, and [docs/HARDWARE.md](docs/HARDWARE.md) for
+running on real PCs and testing GPU drivers with VFIO passthrough.
+
+## Project structure
+
+```text
+TimeOS/
+├── base/            # Applications, services, setup and the shell
+├── boot/            # FreeLoader, boot data, Dinit (boot/tminit) and boot images
+├── bootloader/      # Boot manager, Windows loader, UEFI support
+├── dll/             # User-mode DLLs, including ntdll and the Win32 libraries
+├── drivers/         # Kernel-mode drivers
+├── hal/             # Hardware abstraction layers
+├── LinuxBase/       # Linux packages built into the image (busybox, Alpine, ...)
+├── ntoskrnl/        # The NT kernel; ntoskrnl/tmabi is the Linux personality
+├── sdk/             # Headers, libraries and build tools
+├── tests/           # QEMU test suites (Linux ABI, Alpine, disks, network, hardware)
+├── win32ss/         # win32k, USER, GDI and display drivers
+└── docs/            # Status, compatibility matrix, designs and hardware notes
+```
 
 ## Contributing
 
-Report bugs and suggest features in [Issues](https://github.com/LiberNT/LiberNT/issues), and find guides and notes in the [Wiki](https://github.com/LiberNT/LiberNT/wiki).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). If you're planning a larger change, ask in [Issues](https://github.com/LiberNT/LiberNT/issues) or on [Discord](https://discord.gg/BpcKg7FZ2) first.
+Report bugs and ideas in [Issues](https://github.com/xaturingAI/TimeOS/issues). Rules for
+code and agents are in [AGENTS.md](AGENTS.md): small changes, every change tested in a real
+QEMU boot, Linux behavior implemented from man pages and UAPI headers, and no GPL code copied
+from Linux, Wine or ReactOS without recording it in `docs/THIRD_PARTY.md`.
 
 > [!WARNING]
-> **Legal notice:** If you have seen proprietary Microsoft Windows source code (including but not limited to the leaked Windows NT 3.5, NT 4, 2000 source code and the Windows Research Kernel), your contribution won't be accepted because of potential copyright violation.
-
----
-
-## Use of AI
-
-We want to make it clear: AI is part of how LiberNT is built. It helps us review and write code, and everything it writes is then reviewed by a human. Before anything reaches the main branch, a person runs and validates the end-to-end tests. We care about this project too much to let a regression slip through.
-
-It also helps us read documentation, extract definitions and fix bugs. For any given bug, it compares what the official Microsoft Learn documentation says with what our function actually does, so we can see exactly where our behavior differs.
-
-Like any other tool, AI is there to help us achieve our goals. It follows the same rules we hold ourselves to, set out in [AGENTS.md](AGENTS.md):
-
-- We build from the Windows SDK and WDK headers, Windows 11 public symbols, Microsoft documentation and black-box runs on Windows 11.
-- We stay clean-room: we never transcribe disassembled or decompiled Windows code, and we never copy GPL code from Linux.
-- A fix is only a fix once we have seen it work in a real boot or test run. Once tests pass, a future CI will keep them passing and preserve our overall progress.
-- We compare our test results check by check with the same tests run on Windows 11.
-
-> [!TIP]
-> If you use AI in your own contributions, you are welcome here too. Just tell us in the pull request which parts it helped with and how you tested them. That honesty is all we ask.
-
----
+> **Legal notice:** if you have seen proprietary Microsoft Windows source code (including
+> leaked Windows NT source code and the Windows Research Kernel), your contribution can't be
+> accepted.
 
 ## License
 
-LiberNT is licensed under the [GNU GPL 3.0](COPYING). Code inherited from other projects keeps the licence stated in its file headers, most of it GPL 2.0 or later. The GPL 2.0, LGPL 2.1 and BSD texts those files refer to are in [COPYING2](COPYING2), [COPYING.LIB](COPYING.LIB) and [COPYING.ARM](COPYING.ARM).
+TimeOS is licensed under the [GNU GPL 3.0](COPYING), like LiberNT. Code inherited from other
+projects keeps the licence stated in its file headers, most of it GPL 2.0 or later. The GPL
+2.0, LGPL 2.1 and BSD texts those files refer to are in [COPYING2](COPYING2),
+[COPYING.LIB](COPYING.LIB) and [COPYING.ARM](COPYING.ARM).
 
-The changes made in LiberNT are Copyright © 2026 the LiberNT contributors. Inherited and third-party code keeps the copyright notices of its authors. See [CREDITS.md](CREDITS.md).
+TimeOS is a fork of LiberNT. The changes made in LiberNT are Copyright © 2026 the LiberNT
+contributors; inherited and third-party code keeps the copyright notices of its authors (see
+[CREDITS.md](CREDITS.md)). Changes made in TimeOS are Copyright © 2026 the TimeOS
+contributors.
 
-LiberNT is an independent project. It is not affiliated with, endorsed by or sponsored by Microsoft. Windows® is a registered trademark of Microsoft Corporation.
-
----
-
-## About
-
-LiberNT is built by the **LiberNT contributors**, started and maintained by [Ahmed Arif](https://github.com/ahmedarif193).
-
-- [Visit the LiberNT organization](https://github.com/LiberNT)
-- [Website](https://libernt.com)
-- [Download the latest build](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
-- Chat on [Discord](https://discord.gg/BpcKg7FZ2) or [Matrix](https://matrix.to/#/#libernt:matrix.org)
+TimeOS is an independent project. It is not affiliated with, endorsed by or sponsored by
+Microsoft, Apple or the Linux Foundation. Windows® is a registered trademark of Microsoft
+Corporation; macOS® and Mac OS® are trademarks of Apple Inc.; Linux® is the registered
+trademark of Linus Torvalds.
