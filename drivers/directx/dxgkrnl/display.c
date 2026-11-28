@@ -43,6 +43,7 @@
 #include <ntstrsafe.h>
 /* IOCTL_VIDEO_DXGK_* present-path contract, shared with cdd/win32k. */
 #include <reactos/dwmframe.h>
+#include <drivers/tmdisplay.h>
 #include <reactos/rddm/rxgkpresent.h>
 #include <reactos/rddm/rxgkadvcolor.h>
 
@@ -224,6 +225,56 @@ DxgkpDisplayPublishInitialMode(
     ZwClose(Key);
     if (NT_SUCCESS(Status) && Adapter->VidPnCommitted)
         g_DisplayInitialModePending = FALSE;
+}
+
+static WORK_QUEUE_ITEM g_DisplayHandoffWork;
+static volatile LONG g_DisplayHandoffQueued;
+static PVOID g_DisplayHandoffRegistration;
+
+static VOID
+NTAPI
+DxgkpDisplayHandoffWork(
+    _In_ PVOID Context)
+{
+    PDXGKRNL_ADAPTER Adapter;
+
+    UNREFERENCED_PARAMETER(Context);
+    InterlockedExchange(&g_DisplayHandoffQueued, 0);
+    Adapter = g_DisplayAdapter;
+    if (Adapter != NULL && !DxgkpBootLogHoldsDisplay())
+        (VOID)DxgkDisplayPresentRect(Adapter, NULL);
+}
+
+static VOID
+NTAPI
+DxgkpDisplayHandoff(
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Argument2);
+    if (Argument1 != TM_DISPLAY_TO_NT)
+        return;
+    if (InterlockedCompareExchange(&g_DisplayHandoffQueued, 1, 0) == 0)
+    {
+        ExInitializeWorkItem(&g_DisplayHandoffWork, DxgkpDisplayHandoffWork, NULL);
+        ExQueueWorkItem(&g_DisplayHandoffWork, DelayedWorkQueue);
+    }
+}
+
+static VOID
+DxgkpDisplayRegisterHandoff(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(TM_DISPLAY_HANDOFF_NAME);
+    OBJECT_ATTRIBUTES Attributes;
+    PCALLBACK_OBJECT Object;
+
+    if (g_DisplayHandoffRegistration != NULL)
+        return;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+    if (NT_SUCCESS(ExCreateCallback(&Object, &Attributes, TRUE, TRUE)))
+        g_DisplayHandoffRegistration = ExRegisterCallback(Object, DxgkpDisplayHandoff, NULL);
 }
 
 VOID
@@ -5041,6 +5092,7 @@ DxgkDisplayRegister(
     /* Store adapter back-pointer in the device extension */
     *(PDXGKRNL_ADAPTER *)g_DisplayDeviceObject->DeviceExtension = Adapter;
     g_DisplayAdapter = Adapter;
+    DxgkpDisplayRegisterHandoff();
     g_DisplayDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     g_DisplayDeviceObject->Flags |= DO_BUFFERED_IO;
 

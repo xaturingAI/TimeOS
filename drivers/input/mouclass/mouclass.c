@@ -11,10 +11,12 @@
 
 #include <stdio.h>
 #include <kbdmou.h>
+#include <drivers/tminput.h>
 #include <pseh/pseh2.h>
 #include <debug.h>
 
 static DRIVER_UNLOAD DriverUnload;
+static PCALLBACK_OBJECT InputTap;
 static DRIVER_DISPATCH ClassCreate;
 static DRIVER_DISPATCH ClassClose;
 static DRIVER_DISPATCH ClassCleanup;
@@ -480,7 +482,19 @@ ClassCallback(
 		if (ClassDeviceExtension->PendingIrp)
 			HandleReadIrp(ClassDeviceObject, ClassDeviceExtension->PendingIrp, FALSE);
 	}
+	else
+		ReadSize = 0;
 	KeReleaseSpinLock(&ClassDeviceExtension->SpinLock, OldIrql);
+
+	if (InputTap && ReadSize > 0)
+	{
+		TM_INPUT_TAP_PACKETS Packets;
+
+		Packets.Kind = TM_INPUT_TAP_MOUSE;
+		Packets.Count = (ULONG)ReadSize;
+		Packets.Data = DataStart;
+		ExNotifyCallback(InputTap, ClassDeviceObject, &Packets);
+	}
 
 	TRACE_(CLASS_NAME, "Leaving ClassCallback()\n");
 	return TRUE;
@@ -1200,6 +1214,15 @@ DriverEntry(
 			WARN_(CLASS_NAME, "CreateClassDeviceObject() failed with status 0x%08lx\n", Status);
 			return Status;
 		}
+	}
+
+	{
+		UNICODE_STRING TapName = RTL_CONSTANT_STRING(TM_INPUT_TAP_NAME);
+		OBJECT_ATTRIBUTES TapAttributes;
+
+		InitializeObjectAttributes(&TapAttributes, &TapName, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+		if (!NT_SUCCESS(ExCreateCallback(&InputTap, &TapAttributes, TRUE, TRUE)))
+			InputTap = NULL;
 	}
 
 	DriverObject->DriverExtension->AddDevice = ClassAddDevice;
