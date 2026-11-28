@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <title>TimeOS clock</title>
+  <defs>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F3D98A"/><stop offset="0.45" stop-color="#C8962F"/>
+      <stop offset="0.75" stop-color="#9A6A1C"/><stop offset="1" stop-color="#E2BF6A"/>
+    </linearGradient>
+    <radialGradient id="ivory" cx="0.42" cy="0.38" r="0.75">
+      <stop offset="0" stop-color="#FFFCF2"/><stop offset="0.8" stop-color="#F1E4C3"/>
+      <stop offset="1" stop-color="#E2CFA0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="200" cy="200" r="190" fill="url(#brass)" stroke="#4A2E08" stroke-width="10"/>
+  <circle cx="200" cy="200" r="150" fill="url(#ivory)" stroke="#7A5520" stroke-width="8"/>
+  <line x1="200.00" y1="92.00" x2="200.00" y2="58.00" stroke="#2B1A08" stroke-width="18"/>
+  <line x1="260.00" y1="96.08" x2="271.00" y2="77.02" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="303.92" y1="140.00" x2="322.98" y2="129.00" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="308.00" y1="200.00" x2="342.00" y2="200.00" stroke="#2B1A08" stroke-width="18"/>
+  <line x1="303.92" y1="260.00" x2="322.98" y2="271.00" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="260.00" y1="303.92" x2="271.00" y2="322.98" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="200.00" y1="308.00" x2="200.00" y2="342.00" stroke="#2B1A08" stroke-width="18"/>
+  <line x1="140.00" y1="303.92" x2="129.00" y2="322.98" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="96.08" y1="260.00" x2="77.02" y2="271.00" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="92.00" y1="200.00" x2="58.00" y2="200.00" stroke="#2B1A08" stroke-width="18"/>
+  <line x1="96.08" y1="140.00" x2="77.02" y2="129.00" stroke="#2B1A08" stroke-width="11"/>
+  <line x1="140.00" y1="96.08" x2="129.00" y2="77.02" stroke="#2B1A08" stroke-width="11"/>
+  <path d="M 187.0 222 L 187.0 164 L 167.0 164 L 200 120 L 233.0 164 L 213.0 164 L 213.0 222 Z" fill="#1C1209" transform="rotate(-56 200 200)"/>
+  <path d="M 191.0 226 L 191.0 120 L 170.0 120 L 200 80 L 230.0 120 L 209.0 120 L 209.0 226 Z" fill="#1C1209" transform="rotate(48 200 200)"/>
+  <circle cx="200" cy="200" r="22" fill="url(#brass)" stroke="#4A2E08" stroke-width="6"/>
+</svg>
