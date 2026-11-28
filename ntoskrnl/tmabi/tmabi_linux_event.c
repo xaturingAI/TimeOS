@@ -36,6 +36,8 @@
 #define TM_ENOMEM           12
 #define TM_EFAULT           14
 #define TM_EEXIST           17
+#define TM_ELOOP            40
+#define TM_EPOLL_MAX_NESTS  5
 #define TM_ENOTDIR          20
 #define TM_EINVAL           22
 #define TM_EMFILE           24
@@ -1046,12 +1048,95 @@ TmLinuxEventfdTransfer(
 
 /* Common dispatch ************************************************************/
 
+static ULONG TmLinuxFilePollEventsDepth(_In_ PTMFS_FILE File, _In_ ULONG Depth);
+
+/*
+ * An epoll descriptor inside another poll set (or epoll) is readable while
+ * one of its items has an event to report: level-triggered items while they
+ * are ready, edge-triggered ones while they hold an edge epoll_wait has not
+ * reported yet. Nesting stops at TM_EPOLL_MAX_NESTS, as epoll_ctl allows.
+ */
+static
+ULONG
+TmLinuxEpollPollEvents(
+    _In_ PTM_EPOLL Epoll,
+    _In_ ULONG Depth)
+{
+    PLIST_ENTRY Entry;
+
+    if (Depth > TM_EPOLL_MAX_NESTS)
+    {
+        return 0;
+    }
+    for (Entry = Epoll->Items.Flink; Entry != &Epoll->Items; Entry = Entry->Flink)
+    {
+        PTM_EPOLL_ITEM Item = CONTAINING_RECORD(Entry, TM_EPOLL_ITEM, Entry);
+        ULONG Ready;
+
+        if (Item->Disabled || TmfsGetFileFromFd((ULONG)Item->Fd) != Item->File)
+        {
+            continue;
+        }
+        Ready = TmLinuxFilePollEventsDepth(Item->File, Depth + 1) &
+                ((Item->Events & TM_EPOLL_EVENT_MASK) | TM_POLLERR | TM_POLLHUP);
+        if (Item->Events & TM_EPOLLET)
+        {
+            Ready &= ~Item->LastReady;
+        }
+        if (Ready != 0)
+        {
+            return TM_POLLIN;
+        }
+    }
+    return 0;
+}
+
+/*
+ * Would watching the epoll file Target from Epoll make a loop, or nest
+ * deeper than TM_EPOLL_MAX_NESTS? (epoll_ctl(2): ELOOP)
+ */
+static
+BOOLEAN
+TmLinuxEpollLoops(
+    _In_ PTMFS_FILE EpollFile,
+    _In_ PTMFS_FILE Target,
+    _In_ ULONG Depth)
+{
+    PLIST_ENTRY Entry;
+    PTM_EPOLL Inner = Target->SpecialContext;
+
+    if (Target == EpollFile || Depth >= TM_EPOLL_MAX_NESTS)
+    {
+        return TRUE;
+    }
+    for (Entry = Inner->Items.Flink; Entry != &Inner->Items; Entry = Entry->Flink)
+    {
+        PTM_EPOLL_ITEM Item = CONTAINING_RECORD(Entry, TM_EPOLL_ITEM, Entry);
+
+        if (TmfsGetFileFromFd((ULONG)Item->Fd) == Item->File && Item->File->SpecialType == TM_SPECIAL_EPOLL &&
+            TmLinuxEpollLoops(EpollFile, Item->File, Depth + 1))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /*
  * Readiness of any open file, as poll() bits. Used by poll, ppoll and epoll.
  */
 ULONG
 TmLinuxFilePollEvents(
     _In_ PTMFS_FILE File)
+{
+    return TmLinuxFilePollEventsDepth(File, 1);
+}
+
+static
+ULONG
+TmLinuxFilePollEventsDepth(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Depth)
 {
     ULONG Events = 0;
 
@@ -1124,9 +1209,19 @@ TmLinuxFilePollEvents(
         case TM_SPECIAL_INOTIFY:
             return TmLinuxInotifyPoll(File);
 
+#ifdef ENABLE_TM_LINUX_INPUT
+        case TM_SPECIAL_EVDEV:
+            return TmLinuxEvdevPoll(File);
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+        case TM_SPECIAL_DRM:
+            return TmLinuxDrmPoll(File);
+#endif
+
         case TM_SPECIAL_EPOLL:
+            return TmLinuxEpollPollEvents(File->SpecialContext, Depth);
+
         default:
-            /* An epoll descriptor inside another poll set is not supported */
             return 0;
     }
 }
@@ -1158,6 +1253,14 @@ TmLinuxSpecialRead(
             return TmLinuxPtmxRead(File, UserBuffer, Length);
         case TM_SPECIAL_INOTIFY:
             return TmLinuxInotifyRead(File, UserBuffer, Length);
+#ifdef ENABLE_TM_LINUX_INPUT
+        case TM_SPECIAL_EVDEV:
+            return TmLinuxEvdevRead(File, UserBuffer, Length);
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+        case TM_SPECIAL_DRM:
+            return TmLinuxDrmRead(File, UserBuffer, Length);
+#endif
         default:
             return -TM_EINVAL;
     }
@@ -1194,6 +1297,12 @@ TmLinuxSpecialWrite(
     {
         return TmLinuxPtmxWrite(File, UserBuffer, Length);
     }
+#ifdef ENABLE_TM_LINUX_INPUT
+    if (File->SpecialType == TM_SPECIAL_EVDEV)
+    {
+        return TmLinuxEvdevWrite(File, UserBuffer, Length);
+    }
+#endif
     return -TM_EINVAL;
 }
 
@@ -1254,6 +1363,17 @@ TmLinuxSpecialClose(
         case TM_SPECIAL_INOTIFY:
             TmLinuxInotifyClose(Context);
             break;
+
+#ifdef ENABLE_TM_LINUX_INPUT
+        case TM_SPECIAL_EVDEV:
+            TmLinuxEvdevClosed(Context);
+            break;
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+        case TM_SPECIAL_DRM:
+            TmLinuxDrmClosed(Context);
+            break;
+#endif
 
         default:
             ExFreePoolWithTag(Context, TM_EVENT_TAG);
@@ -1358,10 +1478,10 @@ TmLinuxSysEpollCtl(
         {
             return -TM_EPERM;
         }
-        if (Target->SpecialType == TM_SPECIAL_EPOLL)
+        if (Target->SpecialType == TM_SPECIAL_EPOLL && Operation == TM_EPOLL_CTL_ADD &&
+            TmLinuxEpollLoops(EpollFile, Target, 1))
         {
-            DPRINT1("TMABI LINUX: nested epoll is not supported: -EINVAL\n");
-            return -TM_EINVAL;
+            return -TM_ELOOP;
         }
     }
 

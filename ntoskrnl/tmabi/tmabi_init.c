@@ -865,6 +865,14 @@ TmInitStartServiceManager(VOID)
     /* NT disks as /dev/sdX[N], /sys/block (tmfs_disk.c) */
     TmfsDiskScan();
     TmfsSysScan();
+#ifdef ENABLE_TM_LINUX_INPUT
+    /* keyboards and mice as /dev/input/eventN (tmabi_linux_input.c) */
+    TmLinuxInputScan();
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+    /* the firmware frame buffer as /dev/dri/card0 (tmabi_linux_drm.c) */
+    TmLinuxDrmScan();
+#endif
 
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\sbin", L"/usr/sbin");
     TmInitCopyPrograms(TM_INIT_STAGE_NT_PATH L"\\bin", L"/usr/bin");

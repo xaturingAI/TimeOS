@@ -1112,6 +1112,25 @@ TmLinuxMmapCore(
         return -TM_ENOMEM;
     }
 
+#ifdef ENABLE_TM_LINUX_DRM
+    if (File != NULL && File->SpecialType == TM_SPECIAL_DRM)
+    {
+        if (Type == TM_MAP_PRIVATE)
+        {
+            return -TM_EINVAL;
+        }
+        if ((Prot & TM_PROT_WRITE) && (File->Flags & 3) != 2)
+        {
+            return -TM_EACCES;
+        }
+        Result = TmLinuxDrmMmap(File, &Offset, Length, &Section);
+        if (Result != 0)
+        {
+            return Result;
+        }
+    }
+    else
+#endif
     if (File != NULL)
     {
         if (File->Inode == NULL || File->Inode->FileType != TMFS_FILE_REGULAR)

@@ -447,6 +447,31 @@ config ENABLE_TM_LINUX_VDSO
       clocks without a system call. Off: programs use the system calls,
       which give the same results. See docs/design/linux-vdso.md.
 
+config ENABLE_TM_LINUX_INPUT
+    prompt "Linux input devices (/dev/input/event*, evdev)"
+    type bool
+    default y
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Show the keyboards and mice NT drives to Linux programs as evdev
+      devices (/dev/input/eventN with their /sys/class/input entries), so
+      libinput, Wayland compositors and X servers get input. The NT
+      keyboard and mouse drivers hand every packet to both sides; nothing
+      is driven twice. Off: no /dev/input. See docs/design/linux-evdev.md.
+
+config ENABLE_TM_LINUX_DRM
+    prompt "Linux display device (/dev/dri/card0, DRM/KMS)"
+    type bool
+    default y
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      Show the firmware (UEFI GOP) frame buffer to Linux programs as a
+      DRM/KMS device with one connector, one mode and dumb buffers, like
+      Linux's simpledrm, so Wayland compositors and X servers can draw
+      on the screen. While a Linux program shows a buffer the screen is
+      Linux's; when it stops, the NT desktop is repainted. UEFI boots
+      only. Off: no /dev/dri. See docs/design/linux-drm.md.
+
 config TM_LINUX_ABI_HEAP_SIZE
     prompt "Linux ABI heap size (KiB)"
     type string

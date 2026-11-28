@@ -280,6 +280,14 @@ cmake_dependent_option(ENABLE_TM_LINUX_VDSO
                        "Map the Linux vDSO (linux-vdso.so.1) into Linux programs." ON
                        "ENABLE_TM_LINUX_ABI" OFF)
 
+cmake_dependent_option(ENABLE_TM_LINUX_INPUT
+                       "Keyboards and mice as Linux evdev devices (/dev/input/eventN)." ON
+                       "ENABLE_TM_LINUX_ABI" OFF)
+
+cmake_dependent_option(ENABLE_TM_LINUX_DRM
+                       "The firmware frame buffer as a Linux DRM/KMS device (/dev/dri/card0)." ON
+                       "ENABLE_TM_LINUX_ABI" OFF)
+
 # Dinit is the planned TimeOS init. It runs as a Linux-personality process.
 cmake_dependent_option(ENABLE_TM_DINIT
                        "Build Dinit, put it in the boot image and seed /etc/dinit.d." OFF

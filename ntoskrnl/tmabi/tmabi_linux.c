@@ -1634,6 +1634,20 @@ TmAbiLinuxSyscallDispatchOne(
                 Frame->Rax = (ULONG_PTR)TmLinuxPtmxIoctl(file, request, argp);
                 break;
             }
+#ifdef ENABLE_TM_LINUX_INPUT
+            if (file != NULL && file->SpecialType == TM_SPECIAL_EVDEV)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxEvdevIoctl(file, request, argp);
+                break;
+            }
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+            if (file != NULL && file->SpecialType == TM_SPECIAL_DRM)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxDrmIoctl(file, request, argp);
+                break;
+            }
+#endif
             if (file != NULL && file->SpecialType == TM_SPECIAL_TTY)
             {
                 Frame->Rax = (ULONG_PTR)TmLinuxTtyIoctl(file->SpecialContext, request, argp);
@@ -2834,6 +2848,26 @@ TmAbiLinuxSyscallDispatchOne(
                         Frame->Rax = (ULONG_PTR)TmLinuxPtmxOpen((ULONG)flags);
                         break;
                     }
+#ifdef ENABLE_TM_LINUX_INPUT
+                    if (TargetDentry->Inode->FileType == TMFS_FILE_CHARDEV &&
+                        TargetDentry->Inode->DevType == TMFS_DEV_EVDEV)
+                    {
+                        ULONG64 Rdev = TargetDentry->Inode->Rdev;
+
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)TmLinuxEvdevOpen(Rdev, (ULONG)flags);
+                        break;
+                    }
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+                    if (TargetDentry->Inode->FileType == TMFS_FILE_CHARDEV &&
+                        TargetDentry->Inode->DevType == TMFS_DEV_DRM)
+                    {
+                        TmfsDereferenceDentry(TargetDentry);
+                        Frame->Rax = (ULONG_PTR)TmLinuxDrmOpen((ULONG)flags);
+                        break;
+                    }
+#endif
 
                     /* A read-only /proc or /sys file cannot be opened for
                      * writing, even by root (as on Linux) */

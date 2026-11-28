@@ -697,6 +697,18 @@ TmLinuxFileTarget(
     {
         _snprintf(Target, Size, "anon_inode:[pidfd]");
     }
+#ifdef ENABLE_TM_LINUX_INPUT
+    else if (File->SpecialType == TM_SPECIAL_EVDEV)
+    {
+        TmLinuxEvdevName(File, Target, Size);
+    }
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+    else if (File->SpecialType == TM_SPECIAL_DRM)
+    {
+        TmLinuxDrmName(File, Target, Size);
+    }
+#endif
     else if (File->IsPipeReadEnd || File->IsPipeWriteEnd)
     {
         _snprintf(Target, Size, "pipe:[%lu]", File->Inode != NULL ? File->Inode->InodeNumber : 0);

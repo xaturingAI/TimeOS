@@ -322,6 +322,22 @@ BOOLEAN TmLinuxSignalPendingForCurrent(VOID);
 #define TM_SPECIAL_INOTIFY  6
 #define TM_SPECIAL_PTMX     9   /* the master of a /dev/ptmx terminal (tmabi_linux_tty.c) */
 #define TM_SPECIAL_PIDFD    10  /* a process file descriptor (tmabi_linux_pidfd.c) */
+#define TM_SPECIAL_EVDEV    12  /* an open /dev/input/eventN (tmabi_linux_input.c) */
+LONG_PTR TmLinuxEvdevOpen(_In_ ULONG64 Rdev, _In_ ULONG Flags);
+VOID TmLinuxEvdevClosed(_In_ PVOID Context);
+VOID TmLinuxEvdevName(_In_ PTMFS_FILE File, _Out_writes_(Size) PCHAR Target, _In_ ULONG Size);
+ULONG TmLinuxEvdevPoll(_In_ PTMFS_FILE File);
+LONG_PTR TmLinuxEvdevRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+LONG_PTR TmLinuxEvdevWrite(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+LONG_PTR TmLinuxEvdevIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
+#define TM_SPECIAL_DRM      13  /* an open /dev/dri/card0 (tmabi_linux_drm.c) */
+LONG_PTR TmLinuxDrmOpen(_In_ ULONG Flags);
+VOID TmLinuxDrmClosed(_In_ PVOID Context);
+VOID TmLinuxDrmName(_In_ PTMFS_FILE File, _Out_writes_(Size) PCHAR Target, _In_ ULONG Size);
+ULONG TmLinuxDrmPoll(_In_ PTMFS_FILE File);
+LONG_PTR TmLinuxDrmRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+LONG_PTR TmLinuxDrmIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
+LONG_PTR TmLinuxDrmMmap(_In_ PTMFS_FILE File, _Inout_ PULONG64 Offset, _In_ SIZE_T Length, _Out_ PVOID *Section);
 LONG_PTR TmLinuxSysPidfdOpen(_In_ LONG Pid, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysPidfdSendSignal(_In_ LONG Fd, _In_ LONG Signal, _In_opt_ PVOID UserInfo, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysPidfdGetfd(_In_ LONG Pidfd, _In_ LONG TargetFd, _In_ ULONG Flags);

@@ -92,6 +92,12 @@ TmfsDevTypeFromRdev(
     if (Major == 1 && (Minor == 8 || Minor == 9)) return TMFS_DEV_URANDOM;
     if (Major == 5 && (Minor == 0 || Minor == 1)) return TMFS_DEV_TTY;
     if (Major == 5 && Minor == 2) return TMFS_DEV_PTMX;
+#ifdef ENABLE_TM_LINUX_INPUT
+    if (Major == 13 && Minor >= 64 && Minor < 64 + 32) return TMFS_DEV_EVDEV;
+#endif
+#ifdef ENABLE_TM_LINUX_DRM
+    if (Major == 226 && Minor == 0) return TMFS_DEV_DRM;
+#endif
     return TMFS_DEV_NODRIVER;
 }
 
