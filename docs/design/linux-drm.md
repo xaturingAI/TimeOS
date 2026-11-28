@@ -25,6 +25,14 @@ Implementation notes (2026-11-28):
   `-EINVAL`, cursor ioctls `-ENXIO` (no cursor plane), `WAIT_VBLANK` and
   the CRTC sequence ioctls `-EOPNOTSUPP` (no vblank interrupt, as simpledrm).
 
+Session switching (2026-11-28, `linux-vt.md`): the device records the
+active virtual console when a master sets a mode and shows its buffer only
+while that console is active; on the other consoles the NT desktop is
+shown and gets the keyboard and mouse. Seat step 2 is done: Alpine's
+seatd runs, and Weston runs as an ordinary user through it
+(`tests/alpine/seat.sh`), switching away with Ctrl+Alt+F1 and back with
+Ctrl+Alt+F2.
+
 ## Why
 
 Every Linux compositor that drives a screen (Weston's DRM backend, KWin

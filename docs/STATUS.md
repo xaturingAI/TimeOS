@@ -1,6 +1,46 @@
 # TimeOS Status
 
-## Current status (2026-11-28, latest): Weston on the screen: evdev input, DRM display device, nested epoll
+## Current status (2026-11-28, latest): virtual consoles, Ctrl+Alt+Fn switching, seatd
+
+**Problem:** next step after Weston on the screen (owner: "work on the next steps"):
+session switching like Linux virtual terminals (approved in `linux-drm.md`), input
+hidden from the side not shown, and a seat manager so compositors need not run as root.
+
+**Done** (branch `phase-wayland-2-vt`, `docs/design/linux-vt.md`, option `ENABLE_TM_LINUX_VT`)
+- `tmabi_linux_vt.c`: `/dev/tty0`..`/dev/tty63` (consoles are terminals like
+  `/dev/pts/N`; output dropped as with Linux's dummy console), `VT_*` and `KD*` ioctls
+  with Linux's switching rules (`VT_PROCESS` release/acquire signals, `VT_RELDISP`, the
+  `KD_GRAPHICS` rule, reset when the switching process is gone, permissions, lock),
+  `/sys/class/tty/ttyN`, `/sys/class/tty/tty0/active`.
+- Ctrl+Alt+F1..F12 switch consoles when the active console's keyboard mode is
+  `K_XLATE`/`K_UNICODE` (compositors under seatd set `K_OFF` and switch themselves).
+- Screen: the DRM device remembers the console active when a master sets a mode and shows
+  only while it is active; every other console shows the NT desktop.
+- Input: `kbdclass`/`mouclass` ask the input tap before queuing for win32k; while Linux is
+  on the screen win32k gets only key and button releases (nothing stays pressed).
+- `/proc/PID/stat` gives `tty_nr` and `tpgid` (were 0 and -1).
+
+**Verified**
+- `l39_vt.c` (`tests/vt/run.sh`): 93/93 on Linux 7.3 and TimeOS, identical lists,
+  including Ctrl+Alt+F2 typed through the QEMU monitor.
+- `tests/alpine/run.sh --script seat.sh --mem 6144 --timeout 2400 --uefi`: 18/18. Alpine's
+  seatd; Weston (DRM, pixman) as user `tester` (uid 1000) through libseat's seatd backend on
+  console 2; Ctrl+Alt+F1 (Weston -> seatd -> `VT_ACTIVATE`, release signal, devices
+  revoked) shows the NT desktop; Ctrl+Alt+F2 (kernel hotkey, acquire signal) gives Weston
+  its devices back and it is on the screen again; screendumps checked.
+- Regressions: `l36_evdev` 70/70, `l37_drm` 0 failures with screen checks,
+  `wayland-drm.sh` (root, noop) 12/12, full `tests/linux-abi/run.sh` PASS (busybox
+  158/158, packages 71/71, dynamic busybox 158/158).
+
+**Not yet:** text on the consoles (the owner's cmd consoles on F1..F9 build on this), no
+test that NT really gets no keys while Linux shows (by design, not measured), `VT_RESIZE`,
+`VT_WAITEVENT`, LED/keymap ioctls, logind/elogind, atomic modesetting, Mesa. The evtest
+SIGTERM bug is still open.
+
+**Next:** atomic modesetting (KWin, wlroots), then Mesa llvmpipe (GBM, render node), then
+elogind for KDE/SDDM; text consoles (cmd on F-keys) when the owner wants them.
+
+## Earlier (2026-11-28): Weston on the screen: evdev input, DRM display device, nested epoll
 
 **Problem:** the owner approved both designs ("work on the two missing pieces"; sessions
 switched like virtual terminals, and later cmd as a text console on F1 to F9). Wayland
@@ -57,7 +97,7 @@ glibc and musl programs doing the same `signal()` + `select()` on an evdev devic
 get EINTR, so the cause is elsewhere; `/proc/PID/status` has no `Sig*` lines to
 look at yet.
 
-**Next:** session switching (Ctrl+Alt+F1 NT desktop, F2 Linux) with seatd, then atomic
+**Next (done above):** session switching (Ctrl+Alt+F1 NT desktop, F2 Linux) with seatd, then atomic
 modesetting, then Mesa llvmpipe (GBM, `weston-simple-egl`, Xwayland `glxgears`).
 
 ## Earlier (2026-11-28): Wayland and Xwayland run (headless); SCM_RIGHTS crash fixed
