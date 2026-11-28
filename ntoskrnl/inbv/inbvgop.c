@@ -32,14 +32,26 @@
 #define INBV_LOGO_WIDTH             51
 #define INBV_LOGO_TOP_WIDTH         64
 #define INBV_LOGO_LIFT              20
-#define INBV_LOGO_UNITS             407
 #define INBV_LOGO_PROGRESS_MAX      10000
 #define INBV_LOGO_PROGRESS_CEILING  9500
 #define INBV_LOGO_PROGRESS_SHARE    5
 #define INBV_LOGO_PROGRESS_RATE     16000
-#define INBV_LOGO_BAR_LENGTH        7000
-#define INBV_LOGO_LOOP_CYCLE_MS     2500
-#define INBV_LOGO_MAX_RECTS         8
+#define INBV_CLOCK_UNITS            400
+#define INBV_CLOCK_SUBPIXELS        4
+#define INBV_CLOCK_TICK_MS          200
+#define INBV_CLOCK_TURN             720
+#define INBV_CLOCK_MINUTE_START     96
+#define INBV_CLOCK_MINUTE_STEP      12
+#define INBV_CLOCK_HOUR_START       608
+#define INBV_CLOCK_PSEUDO           4096
+#define INBV_CLOCK_RING_INNER       153
+#define INBV_CLOCK_RING_OUTER       187
+#define INBV_CLOCK_MARK_INNER       108
+#define INBV_CLOCK_MARK_OUTER       140
+#define INBV_CLOCK_MARK_HALF        13
+#define INBV_CLOCK_CAP              24
+#define INBV_CLOCK_LIT              4
+#define INBV_CLOCK_DIM              1
 #define INBV_LOGO_RED               0xE0
 #define INBV_LOGO_GREEN             0xE0
 #define INBV_LOGO_BLUE              0xE0
@@ -52,32 +64,41 @@ typedef struct _INBV_GOP_RECT
     ULONG Height;
 } INBV_GOP_RECT, *PINBV_GOP_RECT;
 
-typedef struct _INBV_LOGO_RECT
+typedef struct _INBV_CLOCK_HAND
 {
-    LONG Left;
-    LONG Top;
-    LONG Right;
-    LONG Bottom;
-} INBV_LOGO_RECT, *PINBV_LOGO_RECT;
+    LONG Length;
+    LONG Width;
+    LONG Head;
+    LONG Tail;
+} INBV_CLOCK_HAND;
 
-static const INBV_LOGO_RECT InbvLogoShape[2][2] =
+static const INBV_CLOCK_HAND InbvClockHourHand = { 78, 28, 46, 20 };
+static const INBV_CLOCK_HAND InbvClockMinuteHand = { 118, 20, 42, 24 };
+
+static const SHORT InbvClockSine[181] =
 {
-    { {   0,  60,  88, 356 }, {  88, 268, 299, 356 } },
-    { { 319,   0, 407, 296 }, { 108,   0, 319,  89 } },
+        0,   143,   286,   429,   572,   715,   857,  1000,  1143,  1285,  1428,  1570,
+     1713,  1855,  1997,  2139,  2280,  2422,  2563,  2704,  2845,  2986,  3126,  3266,
+     3406,  3546,  3686,  3825,  3964,  4102,  4240,  4378,  4516,  4653,  4790,  4927,
+     5063,  5199,  5334,  5469,  5604,  5738,  5872,  6005,  6138,  6270,  6402,  6533,
+     6664,  6794,  6924,  7053,  7182,  7311,  7438,  7565,  7692,  7818,  7943,  8068,
+     8192,  8316,  8438,  8561,  8682,  8803,  8923,  9043,  9162,  9280,  9397,  9514,
+     9630,  9746,  9860,  9974, 10087, 10199, 10311, 10422, 10531, 10641, 10749, 10856,
+    10963, 11069, 11174, 11278, 11381, 11484, 11585, 11686, 11786, 11885, 11982, 12080,
+    12176, 12271, 12365, 12458, 12551, 12642, 12733, 12822, 12911, 12998, 13085, 13170,
+    13255, 13338, 13421, 13502, 13583, 13662, 13741, 13818, 13894, 13970, 14044, 14117,
+    14189, 14260, 14330, 14399, 14466, 14533, 14598, 14663, 14726, 14788, 14849, 14909,
+    14968, 15025, 15082, 15137, 15191, 15244, 15296, 15346, 15396, 15444, 15491, 15537,
+    15582, 15626, 15668, 15709, 15749, 15788, 15826, 15862, 15897, 15931, 15964, 15996,
+    16026, 16055, 16083, 16110, 16135, 16159, 16182, 16204, 16225, 16244, 16262, 16279,
+    16294, 16309, 16322, 16333, 16344, 16353, 16362, 16368, 16374, 16378, 16382, 16383,
+    16384,
 };
 
 typedef struct _INBV_LOGO_STATE
 {
     ULONG Left, Top;
     ULONG Width, Height;
-    INBV_LOGO_RECT Shape[2][2];
-    LONG LineX[2];
-    LONG LineY[2];
-    LONG HalfX, HalfY;
-    LONG Perimeter;
-    LONG LineTail;
-    LONG LineLength;
-    ULONG FillEnd;
     ULONG Lut[256];
     ULONGLONG FrameInterval;
     PULONG Frame;
@@ -320,203 +341,184 @@ InbvGopLogoBlit(VOID)
 }
 
 static LONG
-InbvGopLogoOverlap(LONG Low, LONG High, LONG Pixel)
+InbvClockSin(
+    _In_ ULONG Angle)
 {
-    LONG Start = max(Low, Pixel * 256);
-    LONG End = min(High, (Pixel + 1) * 256);
-    return (End > Start) ? (End - Start) : 0;
+    Angle %= INBV_CLOCK_TURN;
+    if (Angle <= 180)
+        return InbvClockSine[Angle];
+    if (Angle <= 360)
+        return InbvClockSine[360 - Angle];
+    if (Angle <= 540)
+        return -InbvClockSine[Angle - 360];
+    return -InbvClockSine[INBV_CLOCK_TURN - Angle];
+}
+
+static LONG
+InbvClockCos(
+    _In_ ULONG Angle)
+{
+    return InbvClockSin(Angle + 180);
+}
+
+static LONG
+InbvClockPseudoAngle(
+    _In_ LONG X,
+    _In_ LONG Up)
+{
+    const LONG K = INBV_CLOCK_PSEUDO;
+
+    if (X >= 0 && Up > 0)
+        return (LONG)(((LONGLONG)X * K) / (X + Up));
+    if (X > 0 && Up <= 0)
+        return K + (LONG)(((LONGLONG)-Up * K) / (X - Up));
+    if (X <= 0 && Up < 0)
+        return 2 * K + (LONG)(((LONGLONG)-X * K) / (-X - Up));
+    if (X < 0 && Up >= 0)
+        return 3 * K + (LONG)(((LONGLONG)Up * K) / (Up - X));
+    return 0;
+}
+
+static BOOLEAN
+InbvClockInHand(
+    _In_ const INBV_CLOCK_HAND *Hand,
+    _In_ LONG Sin,
+    _In_ LONG Cos,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    LONG Along = (LONG)(((LONGLONG)X * Sin - (LONGLONG)Y * Cos) >> 14);
+    LONG Across = (LONG)(((LONGLONG)X * Cos + (LONGLONG)Y * Sin) >> 14);
+    LONG Tip = Hand->Length * 16;
+    LONG Base = (Hand->Length - Hand->Head) * 16;
+
+    if (Across < 0)
+        Across = -Across;
+    if (Along < -Hand->Tail * 16 || Along > Tip)
+        return FALSE;
+    if (Along <= Base)
+        return Across * 2 <= Hand->Width * 16;
+    return Across * 4 <= (Tip - Along) * 3;
+}
+
+static BOOLEAN
+InbvClockInMark(
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    const LONG Half = INBV_CLOCK_MARK_HALF * 16;
+    const LONG Inner = INBV_CLOCK_MARK_INNER * 16;
+    const LONG Outer = INBV_CLOCK_MARK_OUTER * 16;
+    LONG AbsX = (X < 0) ? -X : X;
+    LONG AbsY = (Y < 0) ? -Y : Y;
+
+    return (AbsX <= Half && AbsY >= Inner && AbsY <= Outer) ||
+           (AbsY <= Half && AbsX >= Inner && AbsX <= Outer);
+}
+
+static ULONG
+InbvClockSweep(
+    _In_ ULONG Progress)
+{
+    return (ULONG)(((ULONGLONG)min(Progress, (ULONG)INBV_LOGO_PROGRESS_MAX) * INBV_CLOCK_TURN) /
+                   INBV_LOGO_PROGRESS_MAX);
 }
 
 static VOID
-InbvGopLogoCover(
-    _In_reads_(Count) const INBV_LOGO_RECT *Rects,
-    _In_ ULONG Count)
+InbvClockRender(
+    _In_ ULONG Sweep,
+    _In_ ULONG Tick)
 {
     const INBV_LOGO_STATE *S = &g_Logo;
-    LONG OverlapY[INBV_LOGO_MAX_RECTS];
-    ULONG i, x, y;
+    const LONG Center = INBV_CLOCK_UNITS * 8;
+    const LONG Scale = INBV_CLOCK_UNITS * 16;
+    const LONG Inner2 = (INBV_CLOCK_RING_INNER * 16) * (INBV_CLOCK_RING_INNER * 16);
+    const LONG Outer2 = (INBV_CLOCK_RING_OUTER * 16) * (INBV_CLOCK_RING_OUTER * 16);
+    const LONG Cap2 = (INBV_CLOCK_CAP * 16) * (INBV_CLOCK_CAP * 16);
+    const ULONG Full = INBV_CLOCK_SUBPIXELS * INBV_CLOCK_SUBPIXELS * INBV_CLOCK_LIT;
+    ULONG MinuteAngle = (INBV_CLOCK_MINUTE_START + Tick * INBV_CLOCK_MINUTE_STEP) % INBV_CLOCK_TURN;
+    ULONG HourAngle = (INBV_CLOCK_HOUR_START + Tick) % INBV_CLOCK_TURN;
+    LONG MinuteSin = InbvClockSin(MinuteAngle), MinuteCos = InbvClockCos(MinuteAngle);
+    LONG HourSin = InbvClockSin(HourAngle), HourCos = InbvClockCos(HourAngle);
+    LONG Lit;
+    LONGLONG Den = 2LL * INBV_CLOCK_SUBPIXELS * S->Width;
+    ULONG x, y, sx, sy;
+
+    Lit = (Sweep >= INBV_CLOCK_TURN) ? 4 * INBV_CLOCK_PSEUDO :
+          InbvClockPseudoAngle(InbvClockSin(Sweep), InbvClockCos(Sweep));
 
     for (y = 0; y < S->Height; y++)
     {
         PULONG Row = S->Frame + (SIZE_T)y * S->Width;
 
-        for (i = 0; i < Count; i++)
-            OverlapY[i] = InbvGopLogoOverlap(Rects[i].Top, Rects[i].Bottom, (LONG)y);
-
         for (x = 0; x < S->Width; x++)
         {
-            ULONG Coverage = 0;
+            ULONG Sum = 0;
 
-            for (i = 0; i < Count; i++)
+            for (sy = 0; sy < INBV_CLOCK_SUBPIXELS; sy++)
             {
-                if (OverlapY[i])
+                LONG Y = (LONG)(((LONGLONG)((y * INBV_CLOCK_SUBPIXELS + sy) * 2 + 1) * Scale) / Den) - Center;
+
+                for (sx = 0; sx < INBV_CLOCK_SUBPIXELS; sx++)
                 {
-                    Coverage += (ULONG)(OverlapY[i] *
-                                        InbvGopLogoOverlap(Rects[i].Left, Rects[i].Right, (LONG)x));
+                    LONG X = (LONG)(((LONGLONG)((x * INBV_CLOCK_SUBPIXELS + sx) * 2 + 1) * Scale) / Den) - Center;
+                    LONG Distance2 = X * X + Y * Y;
+
+                    if (Distance2 >= Inner2 && Distance2 <= Outer2)
+                    {
+                        Sum += (InbvClockPseudoAngle(X, -Y) < Lit) ? INBV_CLOCK_LIT : INBV_CLOCK_DIM;
+                    }
+                    else if (Distance2 <= Cap2 ||
+                             InbvClockInMark(X, Y) ||
+                             InbvClockInHand(&InbvClockHourHand, HourSin, HourCos, X, Y) ||
+                             InbvClockInHand(&InbvClockMinuteHand, MinuteSin, MinuteCos, X, Y))
+                    {
+                        Sum += INBV_CLOCK_LIT;
+                    }
                 }
             }
 
-            Coverage = (Coverage * 255 + 32768) >> 16;
-            Row[x] = S->Lut[min(Coverage, 255UL)];
+            Row[x] = S->Lut[min((Sum * 255) / Full, 255UL)];
         }
     }
-}
-
-static VOID
-InbvGopLogoRasterize(
-    _In_ ULONG Progress)
-{
-    const INBV_LOGO_STATE *S = &g_Logo;
-    INBV_LOGO_RECT Rects[4];
-    ULONG Arm;
-
-    for (Arm = 0; Arm < 2; Arm++)
-    {
-        PINBV_LOGO_RECT Stem = &Rects[Arm * 2];
-        PINBV_LOGO_RECT Foot = &Rects[Arm * 2 + 1];
-        LONG StemLength, FootLength, Length, StemFill, FootFill;
-
-        *Stem = S->Shape[Arm][0];
-        *Foot = S->Shape[Arm][1];
-        StemLength = Stem->Bottom - Stem->Top;
-        FootLength = Foot->Right - Foot->Left;
-        Length = (LONG)(((ULONGLONG)Progress * (ULONG)(StemLength + FootLength)) /
-                        INBV_LOGO_PROGRESS_MAX);
-        StemFill = min(Length, StemLength);
-        FootFill = Length - StemFill;
-
-        if (Arm == 0)
-        {
-            Stem->Bottom = Stem->Top + StemFill;
-            Foot->Right = Foot->Left + FootFill;
-        }
-        else
-        {
-            Stem->Top = Stem->Bottom - StemFill;
-            Foot->Left = Foot->Right - FootFill;
-        }
-    }
-
-    InbvGopLogoCover(Rects, RTL_NUMBER_OF(Rects));
-}
-
-static VOID
-InbvGopLogoLinePoint(
-    _In_ ULONG Side,
-    _In_ LONG Distance,
-    _Out_ PLONG X,
-    _Out_ PLONG Y)
-{
-    const INBV_LOGO_STATE *S = &g_Logo;
-
-    switch (Side)
-    {
-        case 0:
-            *X = S->LineX[0];
-            *Y = S->LineY[0] + Distance;
-            break;
-        case 1:
-            *X = S->LineX[0] + Distance;
-            *Y = S->LineY[1];
-            break;
-        case 2:
-            *X = S->LineX[1];
-            *Y = S->LineY[1] - Distance;
-            break;
-        default:
-            *X = S->LineX[1] - Distance;
-            *Y = S->LineY[0];
-            break;
-    }
-}
-
-static ULONG
-InbvGopLogoLineRects(
-    _In_ LONG Tail,
-    _Inout_updates_(INBV_LOGO_MAX_RECTS) PINBV_LOGO_RECT Rects,
-    _In_ ULONG Count)
-{
-    const INBV_LOGO_STATE *S = &g_Logo;
-    const LONG Height = S->LineY[1] - S->LineY[0];
-    const LONG Width = S->LineX[1] - S->LineX[0];
-    const LONG Start[4] = { 0, Height, Height + Width, 2 * Height + Width };
-    const LONG Length[4] = { Height, Width, Height, Width };
-    LONG Shift, From, To, Low, High, X0, Y0, X1, Y1;
-    ULONG Side;
-
-    for (Shift = 0; Shift <= S->Perimeter; Shift += S->Perimeter)
-    {
-        From = Tail - Shift;
-        To = From + S->LineLength;
-
-        for (Side = 0; Side < 4; Side++)
-        {
-            Low = max(From, Start[Side]);
-            High = min(To, Start[Side] + Length[Side]);
-            if (High <= Low)
-                continue;
-            if (Count >= INBV_LOGO_MAX_RECTS)
-                return Count;
-
-            InbvGopLogoLinePoint(Side, Low - Start[Side], &X0, &Y0);
-            InbvGopLogoLinePoint(Side, High - Start[Side], &X1, &Y1);
-            Rects[Count].Left = min(X0, X1) - S->HalfX;
-            Rects[Count].Top = min(Y0, Y1) - S->HalfY;
-            Rects[Count].Right = max(X0, X1) + S->HalfX;
-            Rects[Count].Bottom = max(Y0, Y1) + S->HalfY;
-            Count++;
-        }
-    }
-    return Count;
 }
 
 static VOID NTAPI
 InbvGopLogoThread(PVOID Context)
 {
-    const INBV_LOGO_STATE *S = &g_Logo;
-    const ULONGLONG Cycle = (ULONGLONG)INBV_LOGO_LOOP_CYCLE_MS * 10000;
     LARGE_INTEGER Delay;
-    INBV_LOGO_RECT Rects[INBV_LOGO_MAX_RECTS];
-    ULONGLONG Now, Last, Next, LoopStart = 0;
-    ULONG Shown = 0, Target, Count;
-    LONG Tail;
+    ULONGLONG Now, Last, Next, Start;
+    ULONG Shown = 0, Target, Tick, Sweep;
+    ULONG DrawnSweep = MAXULONG, DrawnTick = MAXULONG;
 
     UNREFERENCED_PARAMETER(Context);
-    Last = Next = KeQueryInterruptTime();
+    Start = Last = Next = KeQueryInterruptTime();
 
     for (;;)
     {
         Now = KeQueryInterruptTime();
-        if (Shown < INBV_LOGO_PROGRESS_MAX)
+        Target = (ULONG)ReadNoFence(&g_LogoTarget);
+        if (Shown < Target)
         {
-            Target = (ULONG)ReadNoFence(&g_LogoTarget);
-            if (Shown < Target)
-            {
-                Shown = (ULONG)min((ULONGLONG)Target,
-                                   Shown + (Now - Last) * INBV_LOGO_PROGRESS_RATE / 10000000);
-                InbvGopLogoRasterize((ULONG)(((ULONGLONG)Shown * S->FillEnd) /
-                                             INBV_LOGO_PROGRESS_MAX));
-                if (!InbvGopLogoBlit())
-                    break;
-                LoopStart = Now;
-            }
+            Shown = (ULONG)min((ULONGLONG)Target,
+                               Shown + (Now - Last) * INBV_LOGO_PROGRESS_RATE / 10000000);
         }
-        else
+        Sweep = InbvClockSweep(Shown);
+        Tick = (ULONG)((Now - Start) / ((ULONGLONG)INBV_CLOCK_TICK_MS * 10000));
+        if (Sweep != DrawnSweep || Tick != DrawnTick)
         {
-            Tail = (LONG)((S->LineTail + (Now - LoopStart) * (ULONG)S->Perimeter / Cycle) %
-                          (ULONG)S->Perimeter);
-            Count = InbvGopLogoLineRects(Tail, Rects, 0);
-            Count = InbvGopLogoLineRects((Tail + S->Perimeter / 2) % S->Perimeter, Rects, Count);
-            InbvGopLogoCover(Rects, Count);
+            InbvClockRender(Sweep, Tick);
             if (!InbvGopLogoBlit())
                 break;
+            DrawnSweep = Sweep;
+            DrawnTick = Tick;
         }
 
         Last = Now;
-        Next += S->FrameInterval;
+        Next += g_Logo.FrameInterval;
         Now = KeQueryInterruptTime();
         if (Next <= Now)
-            Next = Now + S->FrameInterval;
+            Next = Now + g_Logo.FrameInterval;
         Delay.QuadPart = (LONGLONG)(Now - Next);
         if (KeWaitForSingleObject(&g_LogoStop,
                                   Executive,
@@ -528,19 +530,12 @@ InbvGopLogoThread(PVOID Context)
         }
     }
 
-    InbvGopLogoRasterize(INBV_LOGO_PROGRESS_MAX);
+    InbvClockRender(INBV_CLOCK_TURN, (DrawnTick == MAXULONG) ? 0 : DrawnTick);
     InbvGopLogoBlit();
 
     InbvGopLogoResetState();
     KeSetEvent(&g_LogoDone, IO_NO_INCREMENT, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);
-}
-
-CODE_SEG("INIT")
-static LONG
-InbvGopLogoScale(ULONG Units, ULONG Width)
-{
-    return (LONG)((Units * Width + INBV_LOGO_UNITS / 2) / INBV_LOGO_UNITS) * 256;
 }
 
 CODE_SEG("INIT")
@@ -553,9 +548,8 @@ InbvGopLogoSetup(
     LOADER_PARAMETER_FRAMEBUFFER FbInfo;
     ULONG RedShift, GreenShift, BlueShift;
     ULONG RedMax, GreenMax, BlueMax;
-    ULONG HalfHeight, CenterY, TopHalf, Lift, Arm, Part, i, Root;
+    ULONG HalfHeight, CenterY, TopHalf, Lift, i, Root;
     ULONG Increment, Frame100ns;
-    LONG StemLength, Total, Reach, Head;
 
     RtlZeroMemory(S, sizeof(*S));
 
@@ -563,57 +557,14 @@ InbvGopLogoSetup(
         return FALSE;
 
     S->Width = InbvGopScaleForDpi(INBV_LOGO_WIDTH, FbInfo.Dpi);
-    for (Arm = 0; Arm < 2; Arm++)
-    {
-        for (Part = 0; Part < 2; Part++)
-        {
-            const INBV_LOGO_RECT *Source = &InbvLogoShape[Arm][Part];
-            PINBV_LOGO_RECT Rect = &S->Shape[Arm][Part];
-
-            Rect->Left = InbvGopLogoScale(Source->Left, S->Width);
-            Rect->Top = InbvGopLogoScale(Source->Top, S->Width);
-            Rect->Right = InbvGopLogoScale(Source->Right, S->Width);
-            Rect->Bottom = InbvGopLogoScale(Source->Bottom, S->Width);
-            S->Height = max(S->Height, (ULONG)Rect->Bottom / 256);
-        }
-    }
+    S->Height = S->Width;
 
     if (S->Width == 0 ||
-        S->Height == 0 ||
         S->Width > ScreenWidth ||
         S->Height > ScreenHeight)
     {
         return FALSE;
     }
-
-    S->HalfX = max(S->Shape[0][0].Right - S->Shape[0][0].Left,
-                   S->Shape[1][0].Right - S->Shape[1][0].Left) / 2;
-    S->HalfY = max(S->Shape[0][1].Bottom - S->Shape[0][1].Top,
-                   S->Shape[1][1].Bottom - S->Shape[1][1].Top) / 2;
-    S->LineX[0] = (S->Shape[0][0].Left + S->Shape[0][0].Right) / 2;
-    S->LineX[1] = (S->Shape[1][0].Left + S->Shape[1][0].Right) / 2;
-    S->LineY[0] = (S->Shape[1][1].Top + S->Shape[1][1].Bottom) / 2;
-    S->LineY[1] = (S->Shape[0][1].Top + S->Shape[0][1].Bottom) / 2;
-    S->Perimeter = 2 * ((S->LineY[1] - S->LineY[0]) + (S->LineX[1] - S->LineX[0]));
-    if (S->Perimeter <= 0)
-        return FALSE;
-
-    StemLength = S->Shape[0][0].Bottom - S->Shape[0][0].Top;
-    Total = StemLength + S->Shape[0][1].Right - S->Shape[0][1].Left;
-    if (Total <= 0)
-        return FALSE;
-
-    Reach = (LONG)(((ULONGLONG)INBV_LOGO_BAR_LENGTH * (ULONG)(S->Perimeter / 2)) /
-                   INBV_LOGO_PROGRESS_MAX);
-    S->FillEnd = (ULONG)min(((ULONGLONG)(ULONG)Reach * INBV_LOGO_PROGRESS_MAX) / (ULONG)Total,
-                            (ULONGLONG)INBV_LOGO_PROGRESS_MAX);
-    Reach = (LONG)(((ULONGLONG)S->FillEnd * (ULONG)Total) / INBV_LOGO_PROGRESS_MAX);
-    S->LineTail = S->Shape[0][0].Top + S->HalfY - S->LineY[0];
-    if (Reach <= StemLength)
-        Head = S->Shape[0][0].Top + Reach - S->HalfY - S->LineY[0];
-    else
-        Head = (S->LineY[1] - S->LineY[0]) + Reach - StemLength;
-    S->LineLength = max(Head - S->LineTail, 1);
 
     S->Left = (ScreenWidth - S->Width) / 2;
 
