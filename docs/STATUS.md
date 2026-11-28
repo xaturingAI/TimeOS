@@ -1,6 +1,47 @@
 # TimeOS Status
 
-## Current status (2026-11-28, latest): internal names, clock icons, ticking boot clock
+## Current status (2026-11-28, latest): Wayland and Xwayland run (headless); SCM_RIGHTS crash fixed
+
+**Problem:** first step toward a Wayland desktop (owner: "work on getting wayland support
+working"). What runs today without a display device, and what is missing for a screen?
+
+**Done** (branch `phase-wayland-0-headless`)
+- `tests/alpine/wayland.sh`: Alpine's unchanged Weston 14.0.2 (headless backend, pixman
+  renderer, desktop shell), `wayland-info`, `weston-simple-shm`, `weston-screenshooter`
+  and Xwayland 24.1 with `xdpyinfo`, in the Alpine root. The screenshot is printed to the
+  serial log as base64 (`ALMPNG` lines) so the harness can look at it.
+- Kernel bug fixed (`tmabi_linux_socket.c`, `TmUnixParseControl`): a `sendmsg` whose
+  control length is not a multiple of 8 (one `SCM_RIGHTS` fd with `msg_controllen = 20`,
+  as libwayland sends it) made the cmsg walk step past the end, the unsigned "bytes left"
+  wrapped, and the kernel read beyond its copy: page fault in kernel mode, system halted
+  (seen with Weston). The walk now stops when the next header does not fit, as
+  `CMSG_NXTHDR` does. Regression check "SCM_RIGHTS unpadded controllen 20" in
+  `tests/linux-abi/l16_unix.c`.
+- `tests/net/run.sh` and `tests/alpine/run.sh` take `--mem MiB`; `tests/alpine/run.sh`
+  takes `--timeout S` (Weston, Mesa and LLVM are 310 MiB in the in-memory root: with
+  2 GiB apk fails with "Out of memory" extracting libLLVM).
+- Design proposals for the screen and input, waiting for owner approval:
+  `docs/design/linux-evdev.md` (keyboard/mouse as `/dev/input/event*`, fed by a tap in
+  `kbdclass`/`mouclass`) and `docs/design/linux-drm.md` (a simpledrm-style
+  `/dev/dri/card0` over the boot frame buffer with shadow dumb buffers, and switching
+  the screen between the NT desktop and the Linux session).
+
+**Verified**
+- `tests/alpine/run.sh --script wayland.sh --mem 6144 --timeout 2400` (QEMU, real mirror):
+  10/10. The screenshot shows Weston's panel with its clock and the simple-shm window.
+- `l16_unix.c` on Linux 7.3: 0 failures; on TimeOS (`quick.sh`): 0 failures.
+- Full `tests/linux-abi/run.sh`: PASS (busybox shell 158/158, LinuxBase packages 71/71,
+  terminal, dynamic busybox 158/158).
+
+**Not yet:** a real screen (`/dev/dri`), input devices (`/dev/input`), a seat (seatd or
+logind); Mesa GL through GBM (Xwayland falls back to software, "GBM Wayland interfaces
+not available").
+
+**Next:** owner decisions in the two design docs (who gets the input and the screen
+while a Linux session runs), then evdev step 1, then the DRM device and Weston's DRM
+backend on screen.
+
+## Earlier (2026-11-28): internal names, clock icons, ticking boot clock
 
 **Done** (branch `phase-hw-rebrand-internal`)
 - Internal names: setup is now `tmsetup.exe` (`base/setup/tmsetup`), the disk image targets
