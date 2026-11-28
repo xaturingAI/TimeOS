@@ -6,6 +6,7 @@
 #
 # Usage: tests/net/run.sh [--model e1000e|virtio-net-pci|pcnet|rtl8139|none] [--out DIR] [--iso PATH]
 #                         [--launcher FILE.cmd] [--add FILE]...
+# --mem sets the guest RAM in MiB (default 2048).
 # --launcher replaces net_launcher.cmd (it must print TMNET_DONE at the end);
 # --add copies a file onto the test CD (%APPDRIVE%).
 set -euo pipefail
@@ -15,6 +16,7 @@ ISO="$ROOT/output-Clang-amd64-debug/bootcd.iso"
 OUT="${TMPDIR:-/tmp}/timeos-net"
 MODEL=e1000e
 TIMEOUT=600
+MEM=2048
 LAUNCHER="$HERE/net_launcher.cmd"
 ADD=()
 while [ $# -gt 0 ]; do
@@ -23,6 +25,7 @@ while [ $# -gt 0 ]; do
         --out) OUT="$2"; shift 2 ;;
         --iso) ISO="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
+        --mem) MEM="$2"; shift 2 ;;
         --launcher) LAUNCHER="$2"; shift 2 ;;
         --add) ADD+=("$2"); shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
@@ -37,7 +40,7 @@ NIC=(-nic "user,model=$MODEL")
 mkisofs -quiet -J -R -V TMTEST -o "$OUT/net.iso" "$OUT/disk"
 KVM=()
 if [ -w /dev/kvm ]; then KVM=(-enable-kvm -cpu host); fi
-qemu-system-x86_64 -m 2048 -smp 2 "${KVM[@]}" \
+qemu-system-x86_64 -m "$MEM" -smp 2 "${KVM[@]}" \
     -drive "file=$ISO,media=cdrom,if=ide,index=1" \
     -drive "file=$OUT/net.iso,media=cdrom,if=ide,index=3" \
     "${NIC[@]}" \
