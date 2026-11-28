@@ -2,7 +2,7 @@
 # The alpine/apk commands of an image built with the LinuxBase alpine package
 # (LinuxBase/build.sh alpine, then add alpine.cpio to TM_LINUXBASE_ARCHIVES),
 # against the real Alpine mirror over HTTPS. Needs internet on the host.
-# Usage: tests/alpine/run.sh [--model virtio-net-pci|e1000e] [--out DIR] [--script mirror.sh|udev.sh|input.sh|wayland.sh|wayland-drm.sh] [--mem MiB] [--timeout S] [--uefi]
+# Usage: tests/alpine/run.sh [--model virtio-net-pci|e1000e] [--out DIR] [--script mirror.sh|udev.sh|input.sh|wayland.sh|wayland-drm.sh|seat.sh] [--mem MiB] [--timeout S] [--uefi]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -32,6 +32,6 @@ HPID=$!
 trap 'kill $HPID 2>/dev/null || true' EXIT
 "$ROOT/tests/net/run.sh" --timeout "$TIMEOUT" --mem "$MEM" "${UEFI[@]}" --model "$MODEL" --out "$OUT/vm" \
     --launcher "$HERE/launcher.cmd" --add "$OUT/busybox.exe" > "$OUT/run.log" 2>&1 || true
-grep "^SHOT" "$OUT/run.log" || true
+grep "^SHOT\|^KEY" "$OUT/run.log" || true
 grep -a 'ALM ' "$OUT/vm/serial.log" | sed 's/^\[[^]]*\] //'
 grep -aq 'ALM DONE pass=[0-9]* fail=0' "$OUT/vm/serial.log" && echo "RESULT: PASS" || { echo "RESULT: FAIL (log $OUT/vm/serial.log)"; exit 1; }

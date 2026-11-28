@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # Watch a QEMU serial log; for each line containing "SHOT <name>" take a QEMU
-# screendump to OUT_DIR/<name>.ppm and print "SHOT <name> centre=<rrggbb>".
+# screendump to OUT_DIR/<name>.ppm and print "SHOT <name> centre=<rrggbb>";
+# for each "KEY <name> <qemu keys>" type the keys once (QEMU sendkey, for
+# example ctrl-alt-f2) and print "KEY <name> sent".
 # Runs until the QEMU process is gone.
 # Usage: shot.py SERIAL_LOG MONITOR_PORT OUT_DIR QEMU_PID
 import os
@@ -18,6 +20,18 @@ while os.path.exists(f"/proc/{qpid}"):
             text = f.read().decode("latin-1")
     except FileNotFoundError:
         text = ""
+    for name, keys in re.findall(r"KEY ([A-Za-z0-9_-]+) ([a-z0-9-]+)", text):
+        if "key:" + name in done:
+            continue
+        done.add("key:" + name)
+        try:
+            if mon is None:
+                mon = socket.create_connection(("127.0.0.1", port))
+            mon.sendall(f"sendkey {keys}\n".encode())
+            time.sleep(0.5)
+            print(f"KEY {name} sent {keys}", flush=True)
+        except Exception as e:
+            print(f"KEY {name} failed {e}", flush=True)
     for name in re.findall(r"SHOT ([A-Za-z0-9_-]+)", text):
         if name in done:
             continue
