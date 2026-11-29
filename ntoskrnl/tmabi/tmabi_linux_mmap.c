@@ -1129,6 +1129,22 @@ TmLinuxMmapCore(
             return Result;
         }
     }
+    else if (File != NULL && File->SpecialType == TM_SPECIAL_DMABUF)
+    {
+        if (Type == TM_MAP_PRIVATE)
+        {
+            return -TM_EINVAL;
+        }
+        if ((Prot & TM_PROT_WRITE) && (File->Flags & 3) != 2)
+        {
+            return -TM_EACCES;
+        }
+        Result = TmLinuxDmaBufMmap(File, Offset, Length, &Section);
+        if (Result != 0)
+        {
+            return Result;
+        }
+    }
     else
 #endif
     if (File != NULL)

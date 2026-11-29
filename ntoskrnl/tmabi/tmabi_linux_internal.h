@@ -338,6 +338,11 @@ ULONG TmLinuxDrmPoll(_In_ PTMFS_FILE File);
 LONG_PTR TmLinuxDrmRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
 LONG_PTR TmLinuxDrmIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
 LONG_PTR TmLinuxDrmMmap(_In_ PTMFS_FILE File, _Inout_ PULONG64 Offset, _In_ SIZE_T Length, _Out_ PVOID *Section);
+#define TM_SPECIAL_DMABUF   15
+VOID TmLinuxDmaBufClosed(_In_ PVOID Context);
+LONG_PTR TmLinuxDmaBufMmap(_In_ PTMFS_FILE File, _In_ ULONG64 Offset, _In_ SIZE_T Length, _Out_ PVOID *Section);
+LONG_PTR TmLinuxDmaBufLseek(_In_ PTMFS_FILE File, _In_ LONG64 Offset, _In_ ULONG Whence);
+LONG_PTR TmLinuxDmaBufIoctl(_In_ PTMFS_FILE File, _In_ ULONG Request, _In_ PVOID Argument);
 LONG_PTR TmLinuxSysPidfdOpen(_In_ LONG Pid, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysPidfdSendSignal(_In_ LONG Fd, _In_ LONG Signal, _In_opt_ PVOID UserInfo, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysPidfdGetfd(_In_ LONG Pidfd, _In_ LONG TargetFd, _In_ ULONG Flags);

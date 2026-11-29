@@ -30,7 +30,9 @@ VOID NTAPI InbvSetDisplayOwnership(_In_ BOOLEAN DisplayOwned);
 #define TM_EBUSY                16
 #define TM_ENODEV               19
 #define TM_EINVAL               22
+#define TM_EBADF                9
 #define TM_EMFILE               24
+#define TM_ENOTTY               25
 #define TM_ENOSPC               28
 #define TM_ENOSYS               38
 #define TM_EOPNOTSUPP           95
@@ -126,7 +128,14 @@ typedef struct _TM_DRM_GEM
     PVOID View;
     SIZE_T Size;
     ULONG64 MapOffset;
+    PTMFS_FILE DmaBuf;
 } TM_DRM_GEM, *PTM_DRM_GEM;
+
+typedef struct _TM_DRM_DMABUF
+{
+    PTM_DRM_GEM Gem;
+    PTMFS_FILE File;
+} TM_DRM_DMABUF, *PTM_DRM_DMABUF;
 
 typedef struct _TM_DRM_HANDLE
 {
@@ -2092,6 +2101,126 @@ TmDrmAtomic(
     return 0;
 }
 
+
+static
+LONG_PTR
+TmDrmPrimeExport(
+    _In_ PTM_DRM_FILE Drm,
+    _Inout_ PUCHAR Arg)
+{
+    ULONG Handle = *(PULONG)Arg, Flags = *(PULONG)(Arg + 4);
+    PTM_DRM_HANDLE H;
+    PTM_DRM_GEM Gem;
+    PTM_DRM_DMABUF Context;
+    PTMFS_FILE File = NULL;
+    LONG Ref;
+    LONG_PTR Fd;
+
+    if (Flags & ~(ULONG)(TM_O_CLOEXEC | 2))
+    {
+        return -TM_EINVAL;
+    }
+    TmDrmLock();
+    H = TmDrmFindHandleLocked(Drm, Handle);
+    if (H == NULL)
+    {
+        TmDrmUnlock();
+        return -TM_ENOENT;
+    }
+    Gem = H->Gem;
+    if (Gem->DmaBuf != NULL)
+    {
+        File = Gem->DmaBuf;
+        for (;;)
+        {
+            Ref = File->RefCount;
+            if (Ref <= 0)
+            {
+                File = NULL;
+                break;
+            }
+            if (InterlockedCompareExchange(&File->RefCount, Ref + 1, Ref) == Ref)
+            {
+                break;
+            }
+        }
+    }
+    if (File == NULL)
+    {
+        Context = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Context), TM_DRM_TAG);
+        if (Context == NULL)
+        {
+            TmDrmUnlock();
+            return -TM_ENOMEM;
+        }
+        File = TmLinuxCreateSpecialFile(TM_SPECIAL_DMABUF, Context, 0, TMFS_FILE_REGULAR);
+        if (File == NULL)
+        {
+            TmDrmUnlock();
+            ExFreePoolWithTag(Context, TM_DRM_TAG);
+            return -TM_ENOMEM;
+        }
+        InterlockedIncrement(&Gem->Ref);
+        Context->Gem = Gem;
+        Context->File = File;
+        File->Flags = (Flags & 2) ? 2 : 0;
+        Gem->DmaBuf = File;
+    }
+    TmDrmUnlock();
+    Fd = TmLinuxInstallSpecialFile(File, Flags & TM_O_CLOEXEC);
+    if (Fd < 0)
+    {
+        return Fd;
+    }
+    *(PLONG)(Arg + 8) = (LONG)Fd;
+    return 0;
+}
+
+static
+LONG_PTR
+TmDrmPrimeImport(
+    _In_ PTM_DRM_FILE Drm,
+    _Inout_ PUCHAR Arg)
+{
+    LONG Fd = *(PLONG)(Arg + 8);
+    PTMFS_FILE File = (Fd >= 0) ? TmfsGetFileFromFd((ULONG)Fd) : NULL;
+    PTM_DRM_GEM Gem;
+    PLIST_ENTRY Entry;
+    ULONG Handle = 0;
+
+    if (File == NULL)
+    {
+        return -TM_EBADF;
+    }
+    if (File->SpecialType != TM_SPECIAL_DMABUF)
+    {
+        return -TM_EINVAL;
+    }
+    Gem = ((PTM_DRM_DMABUF)File->SpecialContext)->Gem;
+    TmDrmLock();
+    for (Entry = Drm->Handles.Flink; Entry != &Drm->Handles; Entry = Entry->Flink)
+    {
+        PTM_DRM_HANDLE H = CONTAINING_RECORD(Entry, TM_DRM_HANDLE, Entry);
+
+        if (H->Gem == Gem)
+        {
+            Handle = H->Handle;
+            break;
+        }
+    }
+    if (Handle == 0)
+    {
+        Handle = TmDrmAddHandleLocked(Drm, Gem);
+    }
+    TmDrmUnlock();
+    if (Handle == 0)
+    {
+        return -TM_ENOMEM;
+    }
+    *(PULONG)Arg = Handle;
+    return 0;
+}
+
 static
 LONG_PTR
 TmDrmDispatch(
@@ -2193,7 +2322,7 @@ TmDrmDispatch(
                 case 0x2: Value = 1; break;
                 case 0x3: Value = 24; break;
                 case 0x4: Value = 0; break;
-                case 0x5: Value = 0; break;
+                case 0x5: Value = 3; break;
                 case 0x6: Value = 1; break;
                 case 0x7: Value = 0; break;
                 case 0x8: Value = 64; break;
@@ -2302,7 +2431,11 @@ TmDrmDispatch(
             return Result;
 
         case 0x2d:
+            return TmDrmPrimeExport(Drm, Arg);
+
         case 0x2e:
+            return TmDrmPrimeImport(Drm, Arg);
+
         case 0x3a:
         case 0x3b:
         case 0x3c:
@@ -2689,4 +2822,87 @@ TmLinuxDrmIoctl(
         return -TM_EFAULT;
     }
     return Result;
+}
+
+VOID
+TmLinuxDmaBufClosed(
+    _In_ PVOID Context)
+{
+    PTM_DRM_DMABUF DmaBuf = Context;
+
+    TmDrmLock();
+    if (DmaBuf->Gem->DmaBuf == DmaBuf->File)
+    {
+        DmaBuf->Gem->DmaBuf = NULL;
+    }
+    TmDrmUnlock();
+    TmDrmGemRelease(DmaBuf->Gem);
+    ExFreePoolWithTag(DmaBuf, TM_DRM_TAG);
+}
+
+LONG_PTR
+TmLinuxDmaBufMmap(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG64 Offset,
+    _In_ SIZE_T Length,
+    _Out_ PVOID *Section)
+{
+    PTM_DRM_GEM Gem = ((PTM_DRM_DMABUF)File->SpecialContext)->Gem;
+    ULONG64 Pages = ((ULONG64)Gem->Size + PAGE_SIZE - 1) & ~(ULONG64)(PAGE_SIZE - 1);
+
+    *Section = NULL;
+    if (Offset >= Pages || Length > Pages - Offset)
+    {
+        return -TM_EINVAL;
+    }
+    ObReferenceObject(Gem->Section);
+    *Section = Gem->Section;
+    return 0;
+}
+
+LONG_PTR
+TmLinuxDmaBufLseek(
+    _In_ PTMFS_FILE File,
+    _In_ LONG64 Offset,
+    _In_ ULONG Whence)
+{
+    PTM_DRM_GEM Gem = ((PTM_DRM_DMABUF)File->SpecialContext)->Gem;
+
+    if (Offset != 0)
+    {
+        return -TM_EINVAL;
+    }
+    if (Whence == 0)
+    {
+        return 0;
+    }
+    if (Whence == 2)
+    {
+        return (LONG_PTR)Gem->Size;
+    }
+    return -TM_EINVAL;
+}
+
+LONG_PTR
+TmLinuxDmaBufIoctl(
+    _In_ PTMFS_FILE File,
+    _In_ ULONG Request,
+    _In_ PVOID Argument)
+{
+    ULONG64 Flags;
+
+    UNREFERENCED_PARAMETER(File);
+    if (Request != 0x40086200)
+    {
+        return -TM_ENOTTY;
+    }
+    if (TmLinuxCopyFromUser(&Flags, Argument, sizeof(Flags), 1) != 0)
+    {
+        return -TM_EFAULT;
+    }
+    if ((Flags & ~(ULONG64)7) != 0 || (Flags & 3) == 0)
+    {
+        return -TM_EINVAL;
+    }
+    return 0;
 }

@@ -1216,6 +1216,9 @@ TmLinuxFilePollEventsDepth(
 #ifdef ENABLE_TM_LINUX_DRM
         case TM_SPECIAL_DRM:
             return TmLinuxDrmPoll(File);
+
+        case TM_SPECIAL_DMABUF:
+            return TM_POLLIN | TM_POLLOUT;
 #endif
 
 #ifdef ENABLE_TM_LINUX_PE_EXEC
@@ -1387,6 +1390,10 @@ TmLinuxSpecialClose(
 #ifdef ENABLE_TM_LINUX_DRM
         case TM_SPECIAL_DRM:
             TmLinuxDrmClosed(Context);
+            break;
+
+        case TM_SPECIAL_DMABUF:
+            TmLinuxDmaBufClosed(Context);
             break;
 #endif
 #ifdef ENABLE_TM_LINUX_PE_EXEC

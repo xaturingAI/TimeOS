@@ -1657,6 +1657,11 @@ TmAbiLinuxSyscallDispatchOne(
                 Frame->Rax = (ULONG_PTR)TmLinuxDrmIoctl(file, request, argp);
                 break;
             }
+            if (file != NULL && file->SpecialType == TM_SPECIAL_DMABUF)
+            {
+                Frame->Rax = (ULONG_PTR)TmLinuxDmaBufIoctl(file, request, argp);
+                break;
+            }
 #endif
             if (file != NULL && file->SpecialType == TM_SPECIAL_TTY)
             {

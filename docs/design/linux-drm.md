@@ -39,6 +39,25 @@ Step 3 atomic part (2026-11-28): `DRM_CLIENT_CAP_ATOMIC` and
 l40_atomic`). Fences (`IN_FENCE_FD` other than -1, `OUT_FENCE_PTR`) are
 refused with `-EINVAL` until sync_file exists. Weston uses atomic now.
 
+Step 4 PRIME part (2026-11-29): dumb buffers as dma-buf descriptors, which
+Mesa's GBM and KWin use to pass buffers. `GET_CAP(PRIME)` is import and
+export; `PRIME_HANDLE_TO_FD` (`DRM_CLOEXEC`, `DRM_RDWR`, other flags
+`-EINVAL`, unknown handle `-ENOENT`) and `PRIME_FD_TO_HANDLE` (bad fd
+`-EBADF`, not a dma-buf `-EINVAL`; a buffer the file already has a handle
+for gives that handle). Each buffer has one dma-buf open file at a time, as
+on Linux: exporting again gives another descriptor of the same file, so the
+second shares the first's open flags. The dma-buf descriptor: shared `mmap`
+of the buffer's section (private `-EINVAL`, past the end `-EINVAL`, write
+needs `O_RDWR`), `lseek` only to 0 from the start or the end (the size),
+`poll` always readable and writable (no fences), `DMA_BUF_IOCTL_SYNC`
+checked and accepted (the memory is shared with the CPU, nothing to flush),
+other ioctls `-ENOTTY`, `read`/`write` `-EINVAL`, `/proc/self/fd` link
+`/dmabuf:`. The buffer lives while a handle, a dma-buf or a mapping holds
+it. Checked by `tests/linux-abi/l44_prime.c` (51/51 on Linux 7.3 simpledrm
+and TimeOS, `tests/display/run.sh --test l44_prime`). Not yet: dma-buf
+`EXPORT_SYNC_FILE`/`IMPORT_SYNC_FILE` and `SET_NAME` (`-ENOTTY`), the
+render node.
+
 ## Why
 
 Every Linux compositor that drives a screen (Weston's DRM backend, KWin
@@ -97,7 +116,7 @@ the LinuxKPI shim (G2), each as another DRM device under the same core.
 Core: `VERSION` (driver name `tmsimpledrm`), `GET_UNIQUE`, `GET_CAP`
 (`DUMB_BUFFER=1`, `DUMB_PREFERRED_DEPTH=24`, `DUMB_PREFER_SHADOW=1`,
 `TIMESTAMP_MONOTONIC=1`, `CRTC_IN_VBLANK_EVENT=1`, `CURSOR_WIDTH/HEIGHT`,
-`ADDFB2_MODIFIERS=0`, `PRIME=0`, `ASYNC_PAGE_FLIP=0`), `SET_CLIENT_CAP`
+`ADDFB2_MODIFIERS=0`, `PRIME=0` (3 since step 4), `ASYNC_PAGE_FLIP=0`), `SET_CLIENT_CAP`
 (`UNIVERSAL_PLANES`, `ATOMIC`, `ASPECT_RATIO`, `WRITEBACK_CONNECTORS`
 refused with `-EOPNOTSUPP` until written), `SET_MASTER`, `DROP_MASTER`,
 `AUTH_MAGIC`/`GET_MAGIC`, `GEM_CLOSE`, `WAIT_VBLANK`, `CRTC_GET_SEQUENCE`,

@@ -708,6 +708,10 @@ TmLinuxFileTarget(
     {
         TmLinuxDrmName(File, Target, Size);
     }
+    else if (File->SpecialType == TM_SPECIAL_DMABUF)
+    {
+        _snprintf(Target, Size, "/dmabuf:");
+    }
 #endif
     else if (File->SpecialType == TM_SPECIAL_NTFILE)
     {
@@ -1303,6 +1307,12 @@ TmLinuxSysLseek(
     {
         return -9;
     }
+#ifdef ENABLE_TM_LINUX_DRM
+    if (File->SpecialType == TM_SPECIAL_DMABUF)
+    {
+        return TmLinuxDmaBufLseek(File, Offset, Whence);
+    }
+#endif
     if (File->IsPipeReadEnd || File->IsPipeWriteEnd ||
         (File->Inode != NULL && File->Inode->FileType == TMFS_FILE_FIFO) ||
         File->IsPtyMaster || File->IsPtySlave ||
