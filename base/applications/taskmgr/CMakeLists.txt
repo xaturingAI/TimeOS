@@ -16,6 +16,7 @@ list(APPEND SOURCE
     procpage.c
     run.c
     shutdown.c
+    svcpage.c
     taskmgr.c
     trayicon.c
     precomp.h)

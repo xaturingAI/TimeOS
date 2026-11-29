@@ -157,6 +157,10 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
     /* Load our settings from the registry */
     LoadSettings();
 
+    if (lpCmdLine && wcsstr(lpCmdLine, L"/services"))
+    {
+        TaskManagerSettings.ActiveTabPage = 3;
+    }
     if (lpCmdLine && wcsstr(lpCmdLine, L"/perf"))
     {
         TaskManagerSettings.ActiveTabPage = 2;
@@ -560,6 +564,7 @@ BOOL OnCreate(HWND hWnd)
     hApplicationPage = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_APPLICATION_PAGE), hWnd, ApplicationPageWndProc); EnableDialogTheme(hApplicationPage);
     hProcessPage = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_PROCESS_PAGE), hWnd, ProcessPageWndProc); EnableDialogTheme(hProcessPage);
     hPerformancePage = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_PERFORMANCE_PAGE), hWnd, PerformancePageWndProc); EnableDialogTheme(hPerformancePage);
+    CreateServicesPage(hWnd, hProcessPage);
 #else
     hApplicationPage = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_APPLICATION_PAGE), hTabWnd, ApplicationPageWndProc); EnableDialogTheme(hApplicationPage);
     hProcessPage = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_PROCESS_PAGE), hTabWnd, ProcessPageWndProc); EnableDialogTheme(hProcessPage);
@@ -582,6 +587,10 @@ BOOL OnCreate(HWND hWnd)
     item.mask = TCIF_TEXT;
     item.pszText = szTemp;
     (void)TabCtrl_InsertItem(hTabWnd, 2, &item);
+    memset(&item, 0, sizeof(TCITEM));
+    item.mask = TCIF_TEXT;
+    item.pszText = L"Services";
+    (void)TabCtrl_InsertItem(hTabWnd, 3, &item);
 
     /* Size everything correctly */
     GetClientRect(hWnd, &rc);
@@ -784,6 +793,15 @@ void OnSize( WPARAM nType, int cx, int cy )
     cx = (rc.right - rc.left) + nXDifference;
     cy = (rc.bottom - rc.top) + nYDifference;
     SetWindowPos(hPerformancePage, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
+
+    /* Resize the services page */
+    if (hServicesPage)
+    {
+        GetWindowRect(hServicesPage, &rc);
+        cx = (rc.right - rc.left) + nXDifference;
+        cy = (rc.bottom - rc.top) + nYDifference;
+        SetWindowPos(hServicesPage, NULL, 0, 0, cx, cy, SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOZORDER);
+    }
 }
 
 void LoadSettings(void)
@@ -959,6 +977,7 @@ void TaskManager_OnTabWndSelChange(void)
         ShowWindow(hApplicationPage, SW_SHOW);
         ShowWindow(hProcessPage, SW_HIDE);
         ShowWindow(hPerformancePage, SW_HIDE);
+        ShowWindow(hServicesPage, SW_HIDE);
         BringWindowToTop(hApplicationPage);
 
         LoadStringW(hInst, IDS_MENU_LARGEICONS, szTemp, 256);
@@ -991,6 +1010,7 @@ void TaskManager_OnTabWndSelChange(void)
         ShowWindow(hApplicationPage, SW_HIDE);
         ShowWindow(hProcessPage, SW_SHOW);
         ShowWindow(hPerformancePage, SW_HIDE);
+        ShowWindow(hServicesPage, SW_HIDE);
         BringWindowToTop(hProcessPage);
 
         LoadStringW(hInst, IDS_MENU_SELECTCOLUMNS, szTemp, 256);
@@ -1013,10 +1033,25 @@ void TaskManager_OnTabWndSelChange(void)
             SetFocus(hProcessPageListCtrl);
         break;
 
+    case 3:
+        ShowWindow(hApplicationPage, SW_HIDE);
+        ShowWindow(hProcessPage, SW_HIDE);
+        ShowWindow(hPerformancePage, SW_HIDE);
+        ShowWindow(hServicesPage, SW_SHOW);
+        BringWindowToTop(hServicesPage);
+        if (GetMenuItemCount(hMenu) > 5)
+        {
+            DeleteMenu(hMenu, 3, MF_BYPOSITION);
+            DrawMenuBar(hMainWnd);
+        }
+        RefreshServicesPage();
+        break;
+
     case 2:
         ShowWindow(hApplicationPage, SW_HIDE);
         ShowWindow(hProcessPage, SW_HIDE);
         ShowWindow(hPerformancePage, SW_SHOW);
+        ShowWindow(hServicesPage, SW_HIDE);
         BringWindowToTop(hPerformancePage);
         if (GetMenuItemCount(hMenu) > 5) {
             DeleteMenu(hMenu, 3, MF_BYPOSITION);

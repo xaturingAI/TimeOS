@@ -42,5 +42,6 @@
 #include "run.h"
 #include "trayicon.h"
 #include "shutdown.h"
+#include "svcpage.h"
 
 #endif /* __PRECOMP_H */
