@@ -288,6 +288,10 @@ cmake_dependent_option(ENABLE_TM_LINUX_DRM
                        "The firmware frame buffer as a Linux DRM/KMS device (/dev/dri/card0)." ON
                        "ENABLE_TM_LINUX_ABI" OFF)
 
+cmake_dependent_option(ENABLE_TM_LINUX_PE_EXEC
+                       "Linux programs can execve Windows programs (the Linux process stands in for the NT one)." ON
+                       "ENABLE_TM_LINUX_ABI" OFF)
+
 cmake_dependent_option(ENABLE_TM_LINUX_VT
                        "Linux virtual consoles (/dev/tty0../dev/tty63) and Ctrl+Alt+Fn switching." ON
                        "ENABLE_TM_LINUX_ABI" OFF)

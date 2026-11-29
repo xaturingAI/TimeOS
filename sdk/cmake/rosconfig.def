@@ -472,6 +472,20 @@ config ENABLE_TM_LINUX_DRM
       Linux's; when it stops, the NT desktop is repainted. UEFI boots
       only. Off: no /dev/dri. See docs/design/linux-drm.md.
 
+config ENABLE_TM_LINUX_PE_EXEC
+    prompt "Linux programs can run Windows programs (execve of .exe)"
+    type bool
+    default y
+    depends ENABLE_TM_LINUX_ABI=y
+    help
+      A Linux process that executes a Windows (PE) program on an NT drive
+      starts it as a normal NT process and stands in for it: same process
+      id, the program's output on the process's standard output and error,
+      its exit code as the exit status, and SIGTERM or SIGKILL end it. Dinit
+      uses this to run tm-ntsvc.exe for NT services, and shells can run
+      .exe files. Off: execve of a PE file gives -ENOEXEC. See
+      docs/design/linux-pe-exec.md.
+
 config ENABLE_TM_LINUX_VT
     prompt "Linux virtual consoles (/dev/tty0..63, Ctrl+Alt+Fn)"
     type bool

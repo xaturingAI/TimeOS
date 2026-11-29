@@ -1218,6 +1218,11 @@ TmLinuxFilePollEventsDepth(
             return TmLinuxDrmPoll(File);
 #endif
 
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+        case TM_SPECIAL_NTFILE:
+            return TmLinuxNtFilePoll(File);
+#endif
+
         case TM_SPECIAL_EPOLL:
             return TmLinuxEpollPollEvents(File->SpecialContext, Depth);
 
@@ -1261,6 +1266,10 @@ TmLinuxSpecialRead(
         case TM_SPECIAL_DRM:
             return TmLinuxDrmRead(File, UserBuffer, Length);
 #endif
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+        case TM_SPECIAL_NTFILE:
+            return TmLinuxNtFileRead(File, UserBuffer, Length);
+#endif
         default:
             return -TM_EINVAL;
     }
@@ -1301,6 +1310,12 @@ TmLinuxSpecialWrite(
     if (File->SpecialType == TM_SPECIAL_EVDEV)
     {
         return TmLinuxEvdevWrite(File, UserBuffer, Length);
+    }
+#endif
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+    if (File->SpecialType == TM_SPECIAL_NTFILE)
+    {
+        return TmLinuxNtFileWrite(File, UserBuffer, Length);
     }
 #endif
     return -TM_EINVAL;
@@ -1372,6 +1387,11 @@ TmLinuxSpecialClose(
 #ifdef ENABLE_TM_LINUX_DRM
         case TM_SPECIAL_DRM:
             TmLinuxDrmClosed(Context);
+            break;
+#endif
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+        case TM_SPECIAL_NTFILE:
+            TmLinuxNtFileClosed(Context);
             break;
 #endif
 

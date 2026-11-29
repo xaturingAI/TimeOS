@@ -430,7 +430,7 @@ TmLinuxExecveAt(
     PULONG ArgOffsets = NULL;
     PVOID Image = NULL;
     ULONG ImageSize = 0, ArgUsed, EnvUsed, Argc, Envc, Depth;
-    PTMFS_DENTRY Dentry;
+    PTMFS_DENTRY Dentry, ImageDentry = NULL;
     PTM_LINUX_PROCESS_DATA LinuxData;
     TM_ABI_LOAD_CONTEXT LoadContext;
     TM_ABI_EXEC_CONTEXT ExecContext;
@@ -493,15 +493,17 @@ TmLinuxExecveAt(
             goto Fail;
         }
         Result = TmLinuxReadImage(Dentry, &Image, &ImageSize);
-        TmfsDereferenceDentry(Dentry);
         if (Result != 0)
         {
+            TmfsDereferenceDentry(Dentry);
             goto Fail;
         }
         if (ImageSize < 2 || ((PCCH)Image)[0] != '#' || ((PCCH)Image)[1] != '!')
         {
+            ImageDentry = Dentry;
             break;
         }
+        TmfsDereferenceDentry(Dentry);
         if (Depth >= TM_EXEC_SCRIPT_DEPTH)
         {
             Result = -TM_ELOOP;
@@ -520,6 +522,13 @@ TmLinuxExecveAt(
         ExFreePoolWithTag(Image, TM_EXEC_TAG);
         Image = NULL;
     }
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+    if (ImageSize >= 64 && ((PCCH)Image)[0] == 'M' && ((PCCH)Image)[1] == 'Z')
+    {
+        Result = TmLinuxExecPe(ImageDentry, ArgBlock, ArgOffsets, Argc);
+        goto Fail;
+    }
+#endif
     if (ImageSize < 64 || !TmAbiLinuxPersonality()->Probe(Image, ImageSize))
     {
         Result = -TM_ENOEXEC;
@@ -602,6 +611,7 @@ TmLinuxExecveAt(
     Result = 0;
 
 Fail:
+    if (ImageDentry != NULL) TmfsDereferenceDentry(ImageDentry);
     if (UnicodePath.Buffer != NULL) RtlFreeUnicodeString(&UnicodePath);
     if (Image != NULL) ExFreePoolWithTag(Image, TM_EXEC_TAG);
     if (ArgOffsets != NULL) ExFreePoolWithTag(ArgOffsets, TM_EXEC_TAG);

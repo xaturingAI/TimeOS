@@ -3353,9 +3353,68 @@ NtCreateUserProcess(OUT PHANDLE ProcessHandle,
         LoadContext.ImageBase = ElfBuffer;
         LoadContext.ImageSize = ElfSize;
         LoadContext.EntryPoint = NULL;
+        RtlZeroMemory(LoadContext.StdFiles, sizeof(LoadContext.StdFiles));
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+        if (ProcessParameters != NULL)
+        {
+            _SEH2_TRY
+            {
+                HANDLE Std[3];
+                ULONG i;
+
+                if (PreviousMode != KernelMode)
+                {
+                    ProbeForRead(ProcessParameters, sizeof(RTL_USER_PROCESS_PARAMETERS), sizeof(ULONG));
+                }
+                Std[0] = ProcessParameters->StandardInput;
+                Std[1] = ProcessParameters->StandardOutput;
+                Std[2] = ProcessParameters->StandardError;
+                for (i = 0; i < 3; i++)
+                {
+                    PDEVICE_OBJECT Device;
+                    ULONG Type;
+
+                    if (Std[i] == NULL || Std[i] == INVALID_HANDLE_VALUE ||
+                        !NT_SUCCESS(ObReferenceObjectByHandle(Std[i], 0, IoFileObjectType, PreviousMode,
+                                                              &LoadContext.StdFiles[i], NULL)))
+                    {
+                        LoadContext.StdFiles[i] = NULL;
+                        continue;
+                    }
+                    Device = IoGetRelatedDeviceObject((PFILE_OBJECT)LoadContext.StdFiles[i]);
+                    Type = (Device != NULL) ? Device->DeviceType : 0;
+                    if (Type == FILE_DEVICE_CONSOLE ||
+                        (!(ProcessParameters->WindowFlags & 0x100) &&
+                         Type != FILE_DEVICE_NAMED_PIPE && Type != FILE_DEVICE_DISK_FILE_SYSTEM &&
+                         Type != FILE_DEVICE_CD_ROM_FILE_SYSTEM && Type != FILE_DEVICE_NETWORK_FILE_SYSTEM &&
+                         Type != FILE_DEVICE_NULL))
+                    {
+                        ObDereferenceObject(LoadContext.StdFiles[i]);
+                        LoadContext.StdFiles[i] = NULL;
+                    }
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            _SEH2_END;
+        }
+#endif
         
         /* Call the personality's LoadImage function */
         Status = ImagePersonality->LoadImage(&LoadContext);
+        {
+            ULONG i;
+
+            for (i = 0; i < 3; i++)
+            {
+                if (LoadContext.StdFiles[i] != NULL)
+                {
+                    ObDereferenceObject(LoadContext.StdFiles[i]);
+                    LoadContext.StdFiles[i] = NULL;
+                }
+            }
+        }
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("NtCreateUserProcess: LoadImage failed: 0x%lx\n", Status);

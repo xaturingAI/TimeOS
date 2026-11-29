@@ -709,6 +709,10 @@ TmLinuxFileTarget(
         TmLinuxDrmName(File, Target, Size);
     }
 #endif
+    else if (File->SpecialType == TM_SPECIAL_NTFILE)
+    {
+        _snprintf(Target, Size, "pipe:[nt]");
+    }
     else if (File->IsPipeReadEnd || File->IsPipeWriteEnd)
     {
         _snprintf(Target, Size, "pipe:[%lu]", File->Inode != NULL ? File->Inode->InodeNumber : 0);
