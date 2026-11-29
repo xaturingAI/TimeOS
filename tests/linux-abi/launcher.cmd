@@ -161,6 +161,9 @@ rem AT_RANDOM of two separate programs (run.sh compares them)
 "%DBG%" TMTEST_CASE l43pgid
 %D%\l43pgid.exe
 "%DBG%" TMTEST_RC l43pgid %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l45exitgroup
+%D%\l45exitgroup.exe
+"%DBG%" TMTEST_RC l45exitgroup %ERRORLEVEL%
 %D%\l9sys.exe atrandom
 %D%\l9sys.exe atrandom
 

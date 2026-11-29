@@ -113,7 +113,10 @@ PspTerminateProcess(IN PEPROCESS Process,
     while (Thread)
     {
         /* Kill it */
-        PspTerminateThreadByPointer(Thread, ExitStatus, FALSE);
+        if (Thread != PsGetCurrentThread())
+        {
+            PspTerminateThreadByPointer(Thread, ExitStatus, FALSE);
+        }
         Thread = PsGetNextProcessThread(Process, Thread);
 
         /* We had at least one thread, so termination is OK */
@@ -125,6 +128,11 @@ PspTerminateProcess(IN PEPROCESS Process,
     {
         /* Clear the handle table anyway */
         ObClearProcessHandleTable(Process);
+    }
+
+    if (PsGetThreadProcess(PsGetCurrentThread()) == Process)
+    {
+        PspTerminateThreadByPointer(PsGetCurrentThread(), ExitStatus, TRUE);
     }
 
     /* Return status */

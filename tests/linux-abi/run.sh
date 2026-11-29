@@ -32,7 +32,7 @@
 # l26pty (/dev/ptmx pseudo terminals), l27syslog (dmesg),
 # l28capsmlock (capget/capset, mlock), l29execmmsg (execveat, sendmmsg/recvmmsg),
 # l30pidfd (process file descriptors), l31shm (System V shared memory),
-# l32semmsg (System V semaphores and message queues), l34creds (credentials), l35netlink (netlink device events), l38epollnest (nested epoll), l41pipe (pipe2 O_CLOEXEC), l42chmod (fchmodat2, setuid and chown), l43pgid (getpgid/getsid of another process), l8 (dynamic linking with musl: a PIE
+# l32semmsg (System V semaphores and message queues), l34creds (credentials), l35netlink (netlink device events), l38epollnest (nested epoll), l41pipe (pipe2 O_CLOEXEC), l42chmod (fchmodat2, setuid and chown), l43pgid (getpgid/getsid of another process), l45exitgroup (a thread ends a process whose other threads sleep), l8 (dynamic linking with musl: a PIE
 # program, shared libraries, dlopen, and the busybox shell test again with a
 # dynamically linked busybox; needs musl-gcc), then the
 # busybox cases. The busybox shell test (bb_test.sh, run by bb_run.c) uses
@@ -140,6 +140,8 @@ gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -o "$OUT/disk/l42chmod.exe" "$HERE/l42_fchmodat2.c"
 gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
     -o "$OUT/disk/l43pgid.exe" "$HERE/l43_getpgid.c"
+gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
+    -o "$OUT/disk/l45exitgroup.exe" "$HERE/l45_exitgroup.c"
 # dynamic linking (musl); the dynamic busybox is built once and kept in $OUT/l8
 if command -v musl-gcc >/dev/null; then
     "$HERE/build_l8.sh" "$OUT/l8" $DYNBUSYBOX
@@ -254,7 +256,7 @@ fi
 echo "dynamic busybox shell test: $(grep -ac 'BBD ok ' "$OUT/tests.log") ok," \
      "$(grep -ac 'BBD FAIL ' "$OUT/tests.log") failed," \
      "$(grep -a 'BBD DONE' "$OUT/tests.log" | sed 's/.*BBD DONE/summary:/' || true)"
-CASES="l0 l2fork l3exec l4signal l5threads l5pthread l6spawn l7mmap l9sys l10memfd l11locks l12at l13fixes l14more l15gaps l16unix l17calls l18mount l21procsys l22seccomp l23fifo l24sysctl l25fds l26pty l27syslog l28capsmlock l29execmmsg l30pidfd l31shm l32semmsg l34creds l35netlink l38epollnest l41pipe l42chmod l43pgid bbrun pkgrun"
+CASES="l0 l2fork l3exec l4signal l5threads l5pthread l6spawn l7mmap l9sys l10memfd l11locks l12at l13fixes l14more l15gaps l16unix l17calls l18mount l21procsys l22seccomp l23fifo l24sysctl l25fds l26pty l27syslog l28capsmlock l29execmmsg l30pidfd l31shm l32semmsg l34creds l35netlink l38epollnest l41pipe l42chmod l43pgid l45exitgroup bbrun pkgrun"
 A1="$(grep -a 'L9 ATRANDOM' "$OUT/tests.log" | sed -n 1p | sed 's/.*L9 ATRANDOM //' | tr -d '\r')"
 A2="$(grep -a 'L9 ATRANDOM' "$OUT/tests.log" | sed -n 2p | sed 's/.*L9 ATRANDOM //' | tr -d '\r')"
 if [ -n "$A1" ] && [ -n "$A2" ] && [ "$A1" != "$A2" ] && [ "$A1" != 00000000000000000000000000000000 ]; then
