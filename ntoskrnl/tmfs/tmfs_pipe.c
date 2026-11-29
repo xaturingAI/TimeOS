@@ -112,7 +112,7 @@ TmfsCreatePipe(
     RtlZeroMemory(ReadEnd, sizeof(TMFS_FILE));
     ReadEnd->Inode = TmfsReferenceInode(PipeInode);
     ReadEnd->Dentry = NULL;
-    ReadEnd->Flags = 0;  /* O_RDONLY */
+    ReadEnd->Flags = Flags & TMFS_O_NONBLOCK;  /* O_RDONLY, and pipe2's O_NONBLOCK */
     ReadEnd->Offset = 0;
     ReadEnd->RefCount = 1;
     ReadEnd->IsPipeReadEnd = TRUE;
@@ -131,7 +131,7 @@ TmfsCreatePipe(
     RtlZeroMemory(WriteEnd, sizeof(TMFS_FILE));
     WriteEnd->Inode = TmfsReferenceInode(PipeInode);
     WriteEnd->Dentry = NULL;
-    WriteEnd->Flags = 1;  /* O_WRONLY */
+    WriteEnd->Flags = 1 | (Flags & TMFS_O_NONBLOCK);  /* O_WRONLY, and pipe2's O_NONBLOCK */
     WriteEnd->Offset = 0;
     WriteEnd->RefCount = 1;
     WriteEnd->IsPipeWriteEnd = TRUE;

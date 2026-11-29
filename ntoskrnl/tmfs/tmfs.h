@@ -468,6 +468,9 @@ NTSTATUS TmfsOpenFifo(
 
 /* NT drives as /Devices/Storage/<label> and /mnt/<letter> (tmfs_host.c) */
 BOOLEAN TmfsIsHost(_In_opt_ PTMFS_DENTRY Dentry);
+extern VOID (*TmfsConsoleTap)(_In_reads_bytes_(Length) PVOID Buffer, _In_ ULONG Length);
+NTSTATUS TmfsHostNtPath(_In_ PTMFS_DENTRY Dentry, _Out_ PUNICODE_STRING Path);
+VOID TmfsHostNtPathFree(_Inout_ PUNICODE_STRING Path);
 PTMFS_DENTRY TmfsLookupCachedDentry(_In_ PTMFS_DENTRY Parent, _In_ PCHAR Name, _In_ ULONG NameLength);
 PTMFS_DENTRY TmfsHostLookup(_In_ PTMFS_DENTRY Parent, _In_ PCSTR Name, _In_ ULONG Length);
 VOID TmfsHostSyncDirectory(_In_ PTMFS_DENTRY Directory);

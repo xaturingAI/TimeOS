@@ -164,7 +164,7 @@ TmfsLookupCachedDentry(
             RtlCompareMemory(Child->Name, Name, NameLength) == NameLength)
         {
             /* Found match */
-            Child->RefCount++;
+            InterlockedIncrement(&Child->RefCount);
             ExReleaseFastMutex(&Parent->Lock);
             
             DPRINT("TMFS: Found dentry '%s' (inode=%lu)\n",
@@ -261,8 +261,9 @@ TmfsAddDentry(
     InsertTailList(&Parent->Children, &Child->Sibling);
     Parent->Inode->Nlink++;  /* Increment link count for directory */
     
-    /* Reference the child dentry */
-    Child->RefCount++;
+    /* Reference the child dentry (atomically: other references are taken
+     * and dropped without the parent's lock) */
+    InterlockedIncrement(&Child->RefCount);
     
     ExReleaseFastMutex(&Parent->Lock);
     
@@ -308,13 +309,15 @@ TmfsRemoveDentry(
     Parent->Inode->Nlink--;  /* Decrement link count for directory */
     Child->Parent = NULL;
     
-    /* Release the child dentry reference */
-    Child->RefCount--;
-    
     ExReleaseFastMutex(&Parent->Lock);
     
     DPRINT("TMFS: Removed dentry '%s' from '%s'\n",
            Child->Name, Parent->Name ? Parent->Name : "(root)");
+    
+    /* Release the directory's reference (atomically, and free the dentry if
+     * it was the last one: a plain decrement here raced with
+     * TmfsDereferenceDentry and left freed dentries in directory lists) */
+    TmfsDereferenceDentry(Child);
     
     return STATUS_SUCCESS;
 }

@@ -80,6 +80,8 @@ TmfsCreateDeviceNode(
  * 1:8 random, 1:9 urandom, 5:0 tty, 5:1 console, 5:2 ptmx. Anything else has
  * no driver here (open gives -ENXIO, as on Linux).
  */
+VOID (*TmfsConsoleTap)(_In_reads_bytes_(Length) PVOID Buffer, _In_ ULONG Length);
+
 TMFS_DEV_TYPE
 TmfsDevTypeFromRdev(
     _In_ ULONG64 Rdev)
@@ -246,6 +248,11 @@ TmfsWriteDevice(
             /* Write to debug output for now */
             {
                 ULONG Done;
+
+                if (TmfsConsoleTap != NULL)
+                {
+                    TmfsConsoleTap(Buffer, Length);
+                }
                 for (Done = 0; Done < Length; Done += 256)
                 {
                     ULONG Chunk = min(256UL, Length - Done);

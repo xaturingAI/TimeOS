@@ -193,6 +193,32 @@ TmfsHostFreePath(
     }
 }
 
+NTSTATUS
+TmfsHostNtPath(
+    _In_ PTMFS_DENTRY Dentry,
+    _Out_ PUNICODE_STRING Path)
+{
+    NTSTATUS Status;
+
+    Path->Buffer = NULL;
+    Path->Length = Path->MaximumLength = 0;
+    if (!TmfsIsHost(Dentry))
+    {
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    TmfsHostAcquire();
+    Status = TmfsHostPath(Dentry, NULL, 0, Path);
+    TmfsHostRelease();
+    return Status;
+}
+
+VOID
+TmfsHostNtPathFree(
+    _Inout_ PUNICODE_STRING Path)
+{
+    TmfsHostFreePath(Path);
+}
+
 static
 NTSTATUS
 TmfsHostOpenPath(

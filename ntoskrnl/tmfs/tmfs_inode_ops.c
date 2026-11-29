@@ -159,10 +159,13 @@ TmfsRenameFile(
         }
     }
     
-    /* Remove from old parent */
+    /* Remove from old parent; our own reference keeps the dentry alive
+     * between the two lists (removing drops the old directory's) */
+    TmfsReferenceDentry(OldChild);
     Status = TmfsRemoveDentry(OldParent, OldChild);
     if (!NT_SUCCESS(Status))
     {
+        TmfsDereferenceDentry(OldChild);
         return Status;
     }
     
@@ -175,6 +178,7 @@ TmfsRenameFile(
     OldChild->Name = ExAllocatePoolWithTag(NonPagedPool, NewNameLength + 1, 'NfmT');
     if (OldChild->Name == NULL)
     {
+        TmfsDereferenceDentry(OldChild);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     
@@ -184,6 +188,7 @@ TmfsRenameFile(
     
     /* Add to new parent */
     Status = TmfsAddDentry(NewParent, OldChild);
+    TmfsDereferenceDentry(OldChild);
     if (!NT_SUCCESS(Status))
     {
         return Status;
