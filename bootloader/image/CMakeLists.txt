@@ -65,7 +65,12 @@ function(bootloader_integer _out _value)
     set(${_out} "${_low},${_high},00,00,00,00,00,00" PARENT_SCOPE)
 endfunction()
 
+string(UUID BCD_QUIET_ENTRY NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "TimeOS boot messages" TYPE SHA1)
+set(BCD_QUIET_ENTRY "{${BCD_QUIET_ENTRY}}")
+
 function(bootloader_bcd_store _directory)
+    set(BCD_DISPLAY_ORDER "${BCD_DISPLAY_ORDER},\"${BCD_QUIET_ENTRY}\"")
+    string(REPLACE "${BCD_OS_ENTRY}" "${BCD_QUIET_ENTRY}" BCD_QUIET_WINPE_ELEMENT "${BCD_WINPE_ELEMENT}")
     configure_file(bcd.inf.in ${_directory}/bcd.inf @ONLY)
 
     add_custom_command(
