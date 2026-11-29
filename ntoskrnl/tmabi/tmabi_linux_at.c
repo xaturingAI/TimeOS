@@ -613,27 +613,58 @@ LONG_PTR
 TmLinuxSysFchmodat(
     _In_ LONG Dfd,
     _In_ PCSTR UserPath,
-    _In_ ULONG Mode)
+    _In_ ULONG Mode,
+    _In_ ULONG Flags)
 {
     PTMFS_DENTRY Dentry;
     PCHAR Path;
     NTSTATUS Status;
 
+    if (Flags & ~(ULONG)(0x100 | TM_AT_EMPTY_PATH))
+    {
+        return -TM_EINVAL;
+    }
     Status = TmLinuxCopyUserPath(UserPath, &Path);
     if (!NT_SUCCESS(Status))
     {
         return (Status == STATUS_ACCESS_VIOLATION) ? -TM_EFAULT : TmLinuxErrno(Status);
     }
-    if (Path[0] == '\0')
+    if (Path[0] == '\0' && !(Flags & TM_AT_EMPTY_PATH))
     {
         TmLinuxFreeUserPath(Path);
         return -TM_ENOENT;
     }
-    Status = TmLinuxLookupAt(Dfd, Path, 0, &Dentry);
+    if (!(Flags & 0x100))
+    {
+        ULONG PathFd;
+
+        if (TmLinuxFdOfPath(Path, &PathFd))
+        {
+            PTMFS_FILE File = TmfsGetFileFromFd(PathFd);
+
+            TmLinuxFreeUserPath(Path);
+            if (File == NULL || File->Inode == NULL)
+            {
+                return -TM_ENOENT;
+            }
+            Status = TmfsSetMode(File->Inode, Mode & 07777);
+            if (NT_SUCCESS(Status) && File->Dentry != NULL)
+            {
+                TmLinuxNotifyDentry(File->Dentry, TM_IN_ATTRIB);
+            }
+            return NT_SUCCESS(Status) ? 0 : TmLinuxErrno(Status);
+        }
+    }
+    Status = TmLinuxLookupAt(Dfd, Path, Flags, &Dentry);
     TmLinuxFreeUserPath(Path);
     if (!NT_SUCCESS(Status))
     {
         return (Status == STATUS_INVALID_HANDLE) ? -TM_EBADF : TmLinuxErrno(Status);
+    }
+    if ((Flags & 0x100) && Dentry->Inode->FileType == TMFS_FILE_SYMLINK)
+    {
+        TmfsDereferenceDentry(Dentry);
+        return -95;
     }
     Status = TmfsSetMode(Dentry->Inode, Mode & 07777);
     if (NT_SUCCESS(Status))
@@ -812,6 +843,27 @@ TmLinuxOpenFdPath(
     return TRUE;
 }
 
+NTSTATUS
+TmLinuxChownInode(
+    _Inout_ PTMFS_INODE Inode,
+    _In_ ULONG Uid,
+    _In_ ULONG Gid)
+{
+    NTSTATUS Status = TmfsSetOwner(Inode, (Uid == (ULONG)-1) ? Inode->Uid : Uid, (Gid == (ULONG)-1) ? Inode->Gid : Gid);
+
+    if (NT_SUCCESS(Status) && Inode->FileType == TMFS_FILE_REGULAR)
+    {
+        ULONG Mode = Inode->Mode & ~(ULONG)04000;
+
+        if (Mode & 010)
+        {
+            Mode &= ~(ULONG)02000;
+        }
+        TmfsSetMode(Inode, Mode);
+    }
+    return Status;
+}
+
 LONG_PTR
 TmLinuxSysFchownat(
     _In_ LONG Dfd,
@@ -839,6 +891,27 @@ TmLinuxSysFchownat(
         TmLinuxFreeUserPath(Path);
         return -TM_ENOENT;
     }
+    if (!(Flags & 0x100))
+    {
+        ULONG PathFd;
+
+        if (TmLinuxFdOfPath(Path, &PathFd))
+        {
+            PTMFS_FILE File = TmfsGetFileFromFd(PathFd);
+
+            TmLinuxFreeUserPath(Path);
+            if (File == NULL || File->Inode == NULL)
+            {
+                return -TM_ENOENT;
+            }
+            Status = TmLinuxChownInode(File->Inode, Uid, Gid);
+            if (NT_SUCCESS(Status) && File->Dentry != NULL)
+            {
+                TmLinuxNotifyDentry(File->Dentry, TM_IN_ATTRIB);
+            }
+            return NT_SUCCESS(Status) ? 0 : TmLinuxErrno(Status);
+        }
+    }
     Status = TmLinuxLookupAt(Dfd, Path, Flags, &Dentry);
     TmLinuxFreeUserPath(Path);
     if (!NT_SUCCESS(Status))
@@ -846,17 +919,7 @@ TmLinuxSysFchownat(
         return (Status == STATUS_INVALID_HANDLE) ? -TM_EBADF : TmLinuxErrno(Status);
     }
     Inode = Dentry->Inode;
-    Status = TmfsSetOwner(Inode, (Uid == (ULONG)-1) ? Inode->Uid : Uid, (Gid == (ULONG)-1) ? Inode->Gid : Gid);
-    if (NT_SUCCESS(Status) && Inode->FileType == TMFS_FILE_REGULAR && (Uid != (ULONG)-1 || Gid != (ULONG)-1))
-    {
-        ULONG Mode = Inode->Mode & ~(ULONG)04000;
-
-        if (Mode & 010)
-        {
-            Mode &= ~(ULONG)02000;
-        }
-        TmfsSetMode(Inode, Mode);
-    }
+    Status = TmLinuxChownInode(Inode, Uid, Gid);
     if (NT_SUCCESS(Status))
     {
         TmLinuxNotifyDentry(Dentry, TM_IN_ATTRIB);

@@ -1690,6 +1690,42 @@ TmLinuxSetpgid(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+TmLinuxGetProcessIds(
+    _In_ LONG Pid,
+    _In_ BOOLEAN Session,
+    _Out_ PLONG Id)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    PTM_LINUX_PROCESS_DATA Data;
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    PVOID Value;
+
+    if (Pid < 0)
+    {
+        return STATUS_NOT_FOUND;
+    }
+    if (Pid != 0 && !NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(LONG_PTR)Pid, &Process)))
+    {
+        return STATUS_NOT_FOUND;
+    }
+    TmLinuxSignalLockProcessData();
+    Data = Process->AbiProcessData;
+    if (Data != NULL)
+    {
+        Value = Session ? Data->SessionId : Data->ProcessGroupId;
+        *Id = (LONG)(ULONG_PTR)(Value != NULL ? Value : Process->UniqueProcessId);
+        Status = STATUS_SUCCESS;
+    }
+    TmLinuxSignalUnlockProcessData();
+    if (Pid != 0)
+    {
+        ObDereferenceObject(Process);
+    }
+    return Status;
+}
+
 /*
  * TmLinuxGetpgid
  * 
@@ -1701,30 +1737,7 @@ TmLinuxGetpgid(
     _In_ LONG Pid,
     _Out_ PLONG Pgid)
 {
-    PEPROCESS CurrentProcess = PsGetCurrentProcess();
-    PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)CurrentProcess->AbiProcessData;
-    
-    DPRINT1("TMABI LINUX: getpgid(pid=%ld)\n", Pid);
-    
-    if (LinuxData == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    
-    /* Return current process group ID */
-    if (LinuxData->ProcessGroupId != NULL)
-    {
-        *Pgid = (LONG)(ULONG_PTR)LinuxData->ProcessGroupId;
-    }
-    else
-    {
-        /* Default to own PID if not set */
-        *Pgid = (LONG)(ULONG_PTR)CurrentProcess->UniqueProcessId;
-    }
-    
-    DPRINT1("TMABI LINUX: Process group ID is %ld\n", *Pgid);
-    
-    return STATUS_SUCCESS;
+    return TmLinuxGetProcessIds(Pid, FALSE, Pgid);
 }
 
 /*
@@ -1776,30 +1789,7 @@ TmLinuxGetsid(
     _In_ LONG Pid,
     _Out_ PLONG Sid)
 {
-    PEPROCESS CurrentProcess = PsGetCurrentProcess();
-    PTM_LINUX_PROCESS_DATA LinuxData = (PTM_LINUX_PROCESS_DATA)CurrentProcess->AbiProcessData;
-    
-    DPRINT1("TMABI LINUX: getsid(pid=%ld)\n", Pid);
-    
-    if (LinuxData == NULL)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    
-    /* Return session ID */
-    if (LinuxData->SessionId != NULL)
-    {
-        *Sid = (LONG)(ULONG_PTR)LinuxData->SessionId;
-    }
-    else
-    {
-        /* Default to own PID if not set */
-        *Sid = (LONG)(ULONG_PTR)CurrentProcess->UniqueProcessId;
-    }
-    
-    DPRINT1("TMABI LINUX: Session ID is %ld\n", *Sid);
-    
-    return STATUS_SUCCESS;
+    return TmLinuxGetProcessIds(Pid, TRUE, Sid);
 }
 
 LONG_PTR

@@ -980,6 +980,10 @@ TmLinuxSignalPendingForCurrent(VOID)
     PTM_LINUX_PROCESS_DATA Data = PsGetCurrentProcess()->AbiProcessData;
     PTM_LINUX_THREAD_DATA ThreadData = PsGetCurrentThread()->AbiThreadData;
 
+    if (PsIsThreadTerminating(PsGetCurrentThread()))
+    {
+        return TRUE;
+    }
     if (Data == NULL || ThreadData == NULL)
     {
         return FALSE;

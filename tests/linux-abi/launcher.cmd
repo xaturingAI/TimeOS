@@ -152,6 +152,15 @@ rem AT_RANDOM of two separate programs (run.sh compares them)
 "%DBG%" TMTEST_CASE l38epollnest
 %D%\l38epollnest.exe
 "%DBG%" TMTEST_RC l38epollnest %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l41pipe
+%D%\l41pipe.exe
+"%DBG%" TMTEST_RC l41pipe %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l42chmod
+%D%\l42chmod.exe
+"%DBG%" TMTEST_RC l42chmod %ERRORLEVEL%
+"%DBG%" TMTEST_CASE l43pgid
+%D%\l43pgid.exe
+"%DBG%" TMTEST_RC l43pgid %ERRORLEVEL%
 %D%\l9sys.exe atrandom
 %D%\l9sys.exe atrandom
 

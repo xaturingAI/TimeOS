@@ -756,6 +756,9 @@ TmAbiLinuxLoadImage(
                 Status = TmLinuxTtyStandardFds(LinuxData->FdTable, Context->Process, LinuxData);
                 if (Status == STATUS_NOT_FOUND)
                 {
+#ifdef ENABLE_TM_LINUX_PE_EXEC
+                    TmLinuxNtFileStandardFds(LinuxData->FdTable, Context->StdFiles);
+#endif
                     Status = TmAbiLinuxInitStandardFds(LinuxData->FdTable);
                 }
             }
@@ -1261,6 +1264,13 @@ TmAbiLinuxInitStandardFds(
 
     for (Fd = 0; Fd < 3; Fd++)
     {
+        PTMFS_FILE Existing = TmfsFdTableGetFile(FdTable, Fd);
+
+        if (Existing != NULL)
+        {
+            TmfsCloseFile(Existing);
+            continue;
+        }
         Status = TmfsOpenFile(TtyDentry, OpenFlags[Fd], &TtyFile);
         if (!NT_SUCCESS(Status))
         {
@@ -2225,8 +2235,13 @@ TmAbiLinuxSyscallDispatchOne(
                                                         (ULONG)Frame->R10, (ULONG)Frame->R8);
             break;
 
+        case 452:  /* sys_fchmodat2 */
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx,
+                                                      (ULONG)Frame->R10);
+            break;
+
         case 268:
-            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx);
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat((LONG)Frame->Rdi, (PCSTR)Frame->Rsi, (ULONG)Frame->Rdx, 0);
             break;
 
         case 74:
@@ -2386,7 +2401,7 @@ TmAbiLinuxSyscallDispatchOne(
             break;
 
         case 90:
-            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi);
+            Frame->Rax = (ULONG_PTR)TmLinuxSysFchmodat(-100, (PCSTR)Frame->Rdi, (ULONG)Frame->Rsi, 0);
             break;
 
         case 91:  /* sys_fchmod */
@@ -2444,7 +2459,7 @@ TmAbiLinuxSyscallDispatchOne(
             
             __try
             {
-                NTSTATUS status = TmfsSetOwner(file->Inode, uid, gid);
+                NTSTATUS status = TmLinuxChownInode(file->Inode, uid, gid);
                 if (NT_SUCCESS(status))
                 {
                     TmLinuxNotifyDentry(file->Dentry, TM_IN_ATTRIB);
@@ -3118,6 +3133,11 @@ TmAbiLinuxSyscallDispatchOne(
             PTMFS_FILE ReadFile = NULL;
             PTMFS_FILE WriteFile = NULL;
             
+            if (flags & ~(0x80000 | 0x800 | 0x4000))
+            {
+                Frame->Rax = (ULONG_PTR)-22;
+                break;
+            }
             __try
             {
                 ProbeForWrite(pipefd, 2 * sizeof(int), sizeof(int));
@@ -3128,10 +3148,10 @@ TmAbiLinuxSyscallDispatchOne(
                 {
                     ULONG readFd, writeFd;
                     
-                    status = TmfsAllocateFd(ReadFile, 0, &readFd);
+                    status = TmfsAllocateFd(ReadFile, (ULONG)flags & 0x80000, &readFd);
                     if (NT_SUCCESS(status))
                     {
-                        status = TmfsAllocateFd(WriteFile, 1, &writeFd);
+                        status = TmfsAllocateFd(WriteFile, (ULONG)flags & 0x80000, &writeFd);
                         if (NT_SUCCESS(status))
                         {
                             int fds[2] = { (int)readFd, (int)writeFd };
