@@ -68,6 +68,7 @@ static BOOLEAN TmInitStateReady;
 static LONG TmInitNtSessionState = TM_NT_SESSION_IDLE;
 static PEPROCESS TmInitNtSessionProcess;
 static BOOLEAN TmInitDinitStarted;
+BOOLEAN TmInitNoGuiBoot;
 
 static
 VOID
@@ -95,6 +96,36 @@ ZwCreateUserProcess(
     _In_opt_ PRTL_USER_PROCESS_PARAMETERS ProcessParameters,
     _Inout_ PPS_CREATE_INFO CreateInfo,
     _In_opt_ PPS_ATTRIBUTE_LIST AttributeList);
+
+static
+VOID
+TmInitLinkSystemRoot(VOID)
+{
+    PTMFS_SUPERBLOCK Superblock = TmfsGlobalSuperblock;
+    PCWSTR Root = SharedUserData->NtSystemRoot;
+    PTMFS_DENTRY System = NULL;
+    CHAR Target[128];
+    ULONG i, Used;
+
+    if (Superblock == NULL || Superblock->Root == NULL || Root[0] == 0 || Root[1] != L':')
+    {
+        return;
+    }
+    Used = (ULONG)_snprintf(Target, sizeof(Target), "/mnt/%c", (CHAR)(Root[0] | 0x20));
+    for (i = 2; Root[i] != 0 && Used + 1 < sizeof(Target); i++)
+    {
+        Target[Used++] = (Root[i] == L'\\') ? '/' : (CHAR)Root[i];
+    }
+    Target[Used] = 0;
+    if (!NT_SUCCESS(TmfsLookupPathAnsi(Superblock->Root, "/System", 0, &System)) &&
+        !NT_SUCCESS(TmfsCreateDirectory(Superblock->Root, "System", 6, 0755, &System)))
+    {
+        return;
+    }
+    TmfsSysLink(System, "NT", Target);
+    TmfsDereferenceDentry(System);
+    DPRINT1("TMINIT: /System/NT -> %s\n", Target);
+}
 
 /*
  * TmInitSeedServiceDirectory
@@ -862,6 +893,7 @@ TmInitStartServiceManager(VOID)
     StoreState = TmfsStoreLoad();
     /* NT drives as /Devices/Storage/<label>, /mnt/<letter> (tmfs_host.c) */
     TmfsHostScanDrives();
+    TmInitLinkSystemRoot();
     /* NT disks as /dev/sdX[N], /sys/block (tmfs_disk.c) */
     TmfsDiskScan();
     TmfsSysScan();
@@ -1027,6 +1059,8 @@ TmInitDeviceRead(
  *
  * write() on /dev/tminit: one command per write.
  *   "nt-session start"  ask the kernel to start the NT session manager.
+ *   "boot-text off"     the boot is far enough: give the screen from the boot
+ *                       text (no boot animation) to the NT desktop.
  *                       Succeeds without doing anything if it was already
  *                       requested or is running.
  * Anything else is refused with STATUS_INVALID_PARAMETER (-EINVAL).
@@ -1039,6 +1073,7 @@ TmInitDeviceWrite(
     _Out_ PULONG BytesWritten)
 {
     static const CHAR Start[] = "nt-session start";
+    static const CHAR BootTextOff[] = "boot-text off";
     CHAR Command[32];
     ULONG CommandLength = Length;
 
@@ -1054,6 +1089,15 @@ TmInitDeviceWrite(
         CommandLength--;
     }
 
+    if (CommandLength == sizeof(BootTextOff) - 1 &&
+        RtlCompareMemory(Command, BootTextOff, CommandLength) == CommandLength)
+    {
+#if defined(ENABLE_TM_LINUX_VT) && defined(ENABLE_TM_LINUX_DRM)
+        TmLinuxVtBootTextEnd();
+#endif
+        *BytesWritten = Length;
+        return STATUS_SUCCESS;
+    }
     if (CommandLength != sizeof(Start) - 1 ||
         RtlCompareMemory(Command, Start, CommandLength) != CommandLength)
     {

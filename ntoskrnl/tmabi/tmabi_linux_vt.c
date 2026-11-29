@@ -132,6 +132,26 @@ TmVtAllocateLocked(
         Vt->Allocated = TRUE;
         TmVtSetDefaultsLocked(Vt);
     }
+    TmLinuxVtConsoleCreate(Number);
+}
+
+PVOID
+TmLinuxVtTty(
+    _In_ ULONG Number)
+{
+    return (TmVtReady && Number >= 1 && Number <= TM_VT_MAX) ? TmVt[Number].Tty : NULL;
+}
+
+BOOLEAN
+TmLinuxVtShowsText(VOID)
+{
+    ULONG Number = TmVtActiveNumber;
+
+    if (Number == 1 && TmLinuxVtBootTextActive())
+    {
+        return TRUE;
+    }
+    return TmVtReady && Number >= 2 && TmVt[Number].KdMode == TM_KD_TEXT && TmLinuxVtConsoleExists(Number);
 }
 
 static

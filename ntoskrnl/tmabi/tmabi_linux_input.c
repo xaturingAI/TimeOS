@@ -369,7 +369,7 @@ TmInputKeyboardPackets(
         USHORT Code = Data[i].MakeCode & 0x7f;
         USHORT Flags = Data[i].Flags;
         USHORT Key;
-        LONG Scan;
+        LONG Scan, Value;
 
         if (Device->PauseSequence && Code == 0x45 && !(Flags & (KEY_E0 | KEY_E1)))
         {
@@ -399,8 +399,11 @@ TmInputKeyboardPackets(
             continue;
         }
         TmInputEmitLocked(Device, NULL, &Stamp, TM_EV_MSC, TM_MSC_SCAN, Scan);
-        TmInputKeyLocked(Device, NULL, &Stamp, Key,
-                         (Flags & KEY_BREAK) ? 0 : TmInputTestBit(Device->KeyState, Key) ? 2 : 1);
+        Value = (Flags & KEY_BREAK) ? 0 : TmInputTestBit(Device->KeyState, Key) ? 2 : 1;
+        TmInputKeyLocked(Device, NULL, &Stamp, Key, Value);
+#ifdef ENABLE_TM_LINUX_VT
+        TmLinuxVtConsoleKey(Key, Value);
+#endif
         TmInputEmitLocked(Device, NULL, &Stamp, TM_EV_SYN, TM_SYN_REPORT, 0);
         if (!(Flags & KEY_BREAK) &&
             (TmInputTestBit(Device->KeyState, TM_KEY_LEFTCTRL) || TmInputTestBit(Device->KeyState, TM_KEY_RIGHTCTRL)) &&

@@ -1568,6 +1568,8 @@ Phase1InitializationDiscard(IN PVOID Context)
                  (strstr(CommandLine, "NOGUIBOOT") != NULL ||
                   strstr(CommandLine, "DEBUGPORT=SCREEN") != NULL));
 
+    TmInitNoGuiBoot = NoGuiBoot;
+
     /* Setup the boot video driver */
     InbvEnableBootDriver(!NoGuiBoot);
     InbvDriverInitialize(LoaderBlock, IDB_MAX_RESOURCES);

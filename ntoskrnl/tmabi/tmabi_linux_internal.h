@@ -363,6 +363,22 @@ LONG_PTR TmLinuxVtIoctl(_In_ ULONG Vt, _In_ BOOLEAN Perm, _In_ ULONG Request, _I
 ULONG TmLinuxVtActive(VOID);
 VOID TmLinuxVtHotkey(_In_ ULONG Vt);
 BOOLEAN TmLinuxVtHotkeysOn(VOID);
+PVOID TmLinuxVtTty(_In_ ULONG Vt);
+BOOLEAN TmLinuxVtShowsText(VOID);
+
+NTSTATUS TmLinuxTtyMasterWrite(_In_ PVOID Terminal, _In_reads_bytes_(Length) const UCHAR *Bytes, _In_ ULONG Length);
+
+/* tmabi_linux_vtcon.c: text on consoles 2..63 */
+VOID TmLinuxVtConsoleInit(_In_ ULONG Width, _In_ ULONG Height);
+VOID TmLinuxVtBootTextBegin(VOID);
+VOID TmLinuxVtBootTextEnd(VOID);
+BOOLEAN TmLinuxVtBootTextActive(VOID);
+VOID TmLinuxVtConsoleCreate(_In_ ULONG Vt);
+BOOLEAN TmLinuxVtConsoleExists(_In_ ULONG Vt);
+VOID TmLinuxVtConsoleSize(_Out_ PUSHORT Rows, _Out_ PUSHORT Columns);
+VOID TmLinuxVtConsoleWrite(_In_ ULONG Vt, _In_ UCHAR Byte);
+VOID TmLinuxVtConsoleKey(_In_ USHORT Key, _In_ LONG Value);
+BOOLEAN TmLinuxVtConsoleRender(_Inout_ PUCHAR Screen, _In_ ULONG Pitch, _In_ BOOLEAN Bgr, _In_ BOOLEAN Full);
 
 /* tmabi_linux_drm.c: the screen shows a Linux program; the active VT changed */
 BOOLEAN TmLinuxDrmShowsLinux(VOID);
@@ -543,7 +559,16 @@ LONG_PTR TmLinuxSysLinkat(_In_ LONG OldDfd, _In_ PCSTR UserOld, _In_ LONG NewDfd
                           _In_ ULONG Flags);
 LONG_PTR TmLinuxOpenTmpfile(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Flags, _In_ ULONG Mode);
 LONG_PTR TmLinuxSysSymlinkat(_In_ PCSTR UserTarget, _In_ LONG NewDfd, _In_ PCSTR UserLink);
-LONG_PTR TmLinuxSysFchmodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode);
+#define TM_SPECIAL_NTFILE   14  /* an NT file handle as a descriptor (tmabi_linux_pexec.c) */
+PTMFS_FILE TmLinuxNtFileCreate(_In_ PVOID FileObject, _In_ ULONG Flags);
+VOID TmLinuxNtFileClosed(_In_ PVOID Context);
+LONG_PTR TmLinuxNtFileRead(_In_ PTMFS_FILE File, _Out_writes_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+LONG_PTR TmLinuxNtFileWrite(_In_ PTMFS_FILE File, _In_reads_bytes_(Length) PVOID UserBuffer, _In_ SIZE_T Length);
+ULONG TmLinuxNtFilePoll(_In_ PTMFS_FILE File);
+NTSTATUS TmLinuxNtFileStandardFds(_In_ PVOID FdTable, _In_reads_(3) PVOID *StdFiles);
+LONG_PTR TmLinuxExecPe(_In_ PTMFS_DENTRY Image, _In_ PCHAR ArgBlock, _In_ PULONG ArgOffsets, _In_ ULONG Argc);
+NTSTATUS TmLinuxChownInode(_Inout_ PTMFS_INODE Inode, _In_ ULONG Uid, _In_ ULONG Gid);
+LONG_PTR TmLinuxSysFchmodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysFchownat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Uid, _In_ ULONG Gid, _In_ ULONG Flags);
 LONG_PTR TmLinuxSysSyncFd(_In_ LONG Fd, _In_ BOOLEAN FileOnly);
 LONG_PTR TmLinuxSysMknodat(_In_ LONG Dfd, _In_ PCSTR UserPath, _In_ ULONG Mode, _In_ ULONG Dev);

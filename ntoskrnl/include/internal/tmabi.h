@@ -31,6 +31,7 @@ typedef struct _TM_ABI_LOAD_CONTEXT
     PVOID ImageBase;
     SIZE_T ImageSize;
     PVOID EntryPoint;
+    PVOID StdFiles[3];
 } TM_ABI_LOAD_CONTEXT, *PTM_ABI_LOAD_CONTEXT;
 
 typedef struct _TM_ABI_EXEC_CONTEXT
@@ -173,8 +174,10 @@ VOID TmLinuxInputScan(VOID);
 #ifdef ENABLE_TM_LINUX_DRM
 VOID TmLinuxDrmScan(VOID);
 #endif
+extern BOOLEAN TmInitNoGuiBoot;
 #ifdef ENABLE_TM_LINUX_VT
 VOID TmLinuxVtScan(VOID);
+VOID TmLinuxVtBootTextEnd(VOID);
 #endif
 
 #ifdef ENABLE_TM_DINIT

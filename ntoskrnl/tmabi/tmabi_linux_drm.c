@@ -52,7 +52,25 @@ VOID NTAPI InbvSetDisplayOwnership(_In_ BOOLEAN DisplayOwned);
 #define TM_DRM_PROP_TILE        5
 #define TM_DRM_PROP_TYPE        6
 #define TM_DRM_PROP_VRR         7
-#define TM_DRM_PROP_COUNT       7
+#define TM_DRM_PROP_FB_ID       8
+#define TM_DRM_PROP_IN_FENCE    9
+#define TM_DRM_PROP_CRTC_ID     10
+#define TM_DRM_PROP_CRTC_X      11
+#define TM_DRM_PROP_CRTC_Y      12
+#define TM_DRM_PROP_CRTC_W      13
+#define TM_DRM_PROP_CRTC_H      14
+#define TM_DRM_PROP_SRC_X       15
+#define TM_DRM_PROP_SRC_Y       16
+#define TM_DRM_PROP_SRC_W       17
+#define TM_DRM_PROP_SRC_H       18
+#define TM_DRM_PROP_IN_FORMATS  19
+#define TM_DRM_PROP_DAMAGE      20
+#define TM_DRM_PROP_ACTIVE      21
+#define TM_DRM_PROP_MODE_ID     22
+#define TM_DRM_PROP_OUT_FENCE   23
+#define TM_DRM_PROP_PASSIVE_VRR 24
+#define TM_DRM_PROP_COUNT       24
+#define TM_DRM_PROPS_MAX        16
 
 #define TM_DRM_OBJ_CRTC         0xccccccccU
 #define TM_DRM_OBJ_CONNECTOR    0xc0c0c0c0U
@@ -66,6 +84,16 @@ VOID NTAPI InbvSetDisplayOwnership(_In_ BOOLEAN DisplayOwned);
 #define TM_DRM_PROP_IMMUTABLE   0x04
 #define TM_DRM_PROP_ENUM        0x08
 #define TM_DRM_PROP_BLOB        0x10
+#define TM_DRM_PROP_OBJECT      0x40
+#define TM_DRM_PROP_SIGNED      0x80
+#define TM_DRM_PROP_ATOMIC      0x80000000
+
+#define TM_DRM_ATOMIC_EVENT     0x0001
+#define TM_DRM_ATOMIC_ASYNC     0x0002
+#define TM_DRM_ATOMIC_TEST_ONLY 0x0100
+#define TM_DRM_ATOMIC_NONBLOCK  0x0200
+#define TM_DRM_ATOMIC_MODESET   0x0400
+#define TM_DRM_ATOMIC_FLAGS     0x0703
 
 #define TM_DRM_FORMAT_XRGB8888  0x34325258
 #define TM_DRM_FORMAT_ARGB8888  0x34325241
@@ -144,6 +172,7 @@ struct _TM_DRM_FILE
     ULONG NextHandle;
     ULONG Magic;
     BOOLEAN Universal;
+    BOOLEAN Atomic;
     BOOLEAN Authenticated;
     BOOLEAN WasMaster;
 };
@@ -175,6 +204,12 @@ typedef struct _TM_DRM_DEVICE
     volatile BOOLEAN Owned;
     BOOLEAN SavedStrings;
     ULONG Vt;
+    BOOLEAN PowerOff;
+    BOOLEAN TextShown;
+    ULONG AtomicMode;
+    UCHAR ModeData[68];
+    ULONG KernelModeBlob;
+    ULONG FormatsBlob;
     ULONG64 LastFull;
     KEVENT Wake;
     HANDLE Thread;
@@ -328,6 +363,8 @@ TmDrmSetCrtcLocked(
     }
     TmDrm.CrtcFb = Fb;
     TmDrm.CrtcActive = (Fb != NULL);
+    TmDrm.PowerOff = FALSE;
+    TmDrm.AtomicMode = 0;
     TmDrm.Dirty = TRUE;
     if (Old != NULL)
     {
@@ -462,7 +499,7 @@ TmDrmThread(
     for (;;)
     {
         PTM_DRM_FB Show = NULL, Flipped = NULL;
-        BOOLEAN Want;
+        BOOLEAN Want, Text;
         ULONG64 Now;
 
         KeWaitForSingleObject(&TmDrm.Wake, Executive, KernelMode, FALSE, &Delay);
@@ -477,12 +514,18 @@ TmDrmThread(
                 TmDrmSetCrtcLocked(Flipped);
             }
         }
-        Want = TmDrm.CrtcActive && TmDrm.Master != NULL;
+        Want = TmDrm.CrtcActive && !TmDrm.PowerOff && TmDrm.Master != NULL;
+        Text = FALSE;
 #ifdef ENABLE_TM_LINUX_VT
         Want = Want && TmDrm.Vt == TmLinuxVtActive();
+        Text = !Want && TmLinuxVtShowsText();
 #endif
-        TmDrmOwnScreen(Want);
-        if (TmDrm.Owned && TmDrm.CrtcFb != NULL && (TmDrm.Dirty || Now - TmDrm.LastFull >= TM_DRM_REFRESH_100NS))
+        TmDrmOwnScreen(Want || Text);
+        if (Want && TmDrm.TextShown)
+        {
+            TmDrm.Dirty = TRUE;
+        }
+        if (TmDrm.Owned && Want && TmDrm.CrtcFb != NULL && (TmDrm.Dirty || Now - TmDrm.LastFull >= TM_DRM_REFRESH_100NS))
         {
             Show = TmDrm.CrtcFb;
             Show->Ref++;
@@ -495,6 +538,13 @@ TmDrmThread(
         {
             TmDrmCopy(Show);
         }
+#ifdef ENABLE_TM_LINUX_VT
+        if (Text && TmDrm.Owned && TmDrm.Screen != NULL)
+        {
+            TmLinuxVtConsoleRender(TmDrm.Screen, TmDrm.ScreenPitch, TmDrm.DirectCopy, !TmDrm.TextShown);
+        }
+#endif
+        TmDrm.TextShown = Text && TmDrm.Owned;
 
         TmDrmLock();
         if (Show != NULL)
@@ -504,6 +554,45 @@ TmDrmThread(
         TmDrmFinishFlipLocked(Flipped);
         TmDrmUnlock();
     }
+}
+
+static
+PTM_DRM_BLOB
+TmDrmFindBlobLocked(
+    _In_ ULONG Id)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = TmDrm.Blobs.Flink; Entry != &TmDrm.Blobs; Entry = Entry->Flink)
+    {
+        PTM_DRM_BLOB Blob = CONTAINING_RECORD(Entry, TM_DRM_BLOB, Entry);
+
+        if (Blob->Id == Id)
+        {
+            return Blob;
+        }
+    }
+    return NULL;
+}
+
+static
+ULONG
+TmDrmAddKernelBlobLocked(
+    _In_reads_bytes_(Length) const VOID *Data,
+    _In_ ULONG Length)
+{
+    PTM_DRM_BLOB Blob = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(TM_DRM_BLOB, Data) + Length, TM_DRM_TAG);
+
+    if (Blob == NULL)
+    {
+        return 0;
+    }
+    RtlCopyMemory(Blob->Data, Data, Length);
+    Blob->Length = Length;
+    Blob->Owner = NULL;
+    Blob->Id = TmDrm.NextId++;
+    InsertTailList(&TmDrm.Blobs, &Blob->Entry);
+    return Blob->Id;
 }
 
 static
@@ -555,6 +644,13 @@ TmLinuxDrmScan(VOID)
     {
         return;
     }
+#ifdef ENABLE_TM_LINUX_VT
+    TmLinuxVtConsoleInit(TmDrm.Width, TmDrm.Height);
+    if (TmInitNoGuiBoot)
+    {
+        TmLinuxVtBootTextBegin();
+    }
+#endif
 
     RtlZeroMemory(&TmDrm.Mode, sizeof(TmDrm.Mode));
     TmDrm.Mode.Clock = (ULONG)((ULONG64)TmDrm.Width * TmDrm.Height * 60 / 1000);
@@ -581,6 +677,21 @@ TmLinuxDrmScan(VOID)
     }
     TmDrm.NextId = TM_DRM_ID_FIRST;
     TmDrm.NextMagic = 1;
+    {
+        ULONG Formats[14];
+
+        RtlZeroMemory(Formats, sizeof(Formats));
+        Formats[0] = 1;
+        Formats[2] = 1;
+        Formats[3] = 24;
+        Formats[4] = 1;
+        Formats[5] = 32;
+        Formats[6] = TM_DRM_FORMAT_XRGB8888;
+        Formats[8] = 1;
+        C_ASSERT(sizeof(TmDrm.Mode) == 68);
+        TmDrm.KernelModeBlob = TmDrmAddKernelBlobLocked(&TmDrm.Mode, sizeof(TmDrm.Mode));
+        TmDrm.FormatsBlob = TmDrmAddKernelBlobLocked(Formats, 56);
+    }
     TmDrm.Present = TRUE;
 
     InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
@@ -938,6 +1049,11 @@ typedef struct _TM_DRM_PROP
     PCSTR Enum[4];
 } TM_DRM_PROP;
 
+#define TM_DRM_ATOMIC_RANGE     (TM_DRM_PROP_ATOMIC | TM_DRM_PROP_RANGE)
+#define TM_DRM_ATOMIC_SIGNED    (TM_DRM_PROP_ATOMIC | TM_DRM_PROP_SIGNED)
+#define TM_DRM_ATOMIC_OBJECT    (TM_DRM_PROP_ATOMIC | TM_DRM_PROP_OBJECT)
+#define TM_DRM_ATOMIC_BLOB      (TM_DRM_PROP_ATOMIC | TM_DRM_PROP_BLOB)
+
 static const TM_DRM_PROP TmDrmProps[TM_DRM_PROP_COUNT] =
 {
     { TM_DRM_PROP_EDID, "EDID", TM_DRM_PROP_BLOB | TM_DRM_PROP_IMMUTABLE, 0, { 0 }, { NULL } },
@@ -947,37 +1063,102 @@ static const TM_DRM_PROP TmDrmProps[TM_DRM_PROP_COUNT] =
     { TM_DRM_PROP_TILE, "TILE", TM_DRM_PROP_BLOB | TM_DRM_PROP_IMMUTABLE, 0, { 0 }, { NULL } },
     { TM_DRM_PROP_TYPE, "type", TM_DRM_PROP_ENUM | TM_DRM_PROP_IMMUTABLE, 3, { 0, 1, 2 }, { "Overlay", "Primary", "Cursor" } },
     { TM_DRM_PROP_VRR, "VRR_ENABLED", TM_DRM_PROP_RANGE, 2, { 0, 1 }, { NULL } },
+    { TM_DRM_PROP_FB_ID, "FB_ID", TM_DRM_ATOMIC_OBJECT, 1, { (LONG64)TM_DRM_OBJ_FB }, { NULL } },
+    { TM_DRM_PROP_IN_FENCE, "IN_FENCE_FD", TM_DRM_ATOMIC_SIGNED, 2, { -1, 0x7fffffff }, { NULL } },
+    { TM_DRM_PROP_CRTC_ID, "CRTC_ID", TM_DRM_ATOMIC_OBJECT, 1, { (LONG64)TM_DRM_OBJ_CRTC }, { NULL } },
+    { TM_DRM_PROP_CRTC_X, "CRTC_X", TM_DRM_ATOMIC_SIGNED, 2, { -0x80000000LL, 0x7fffffff }, { NULL } },
+    { TM_DRM_PROP_CRTC_Y, "CRTC_Y", TM_DRM_ATOMIC_SIGNED, 2, { -0x80000000LL, 0x7fffffff }, { NULL } },
+    { TM_DRM_PROP_CRTC_W, "CRTC_W", TM_DRM_ATOMIC_RANGE, 2, { 0, 0x7fffffff }, { NULL } },
+    { TM_DRM_PROP_CRTC_H, "CRTC_H", TM_DRM_ATOMIC_RANGE, 2, { 0, 0x7fffffff }, { NULL } },
+    { TM_DRM_PROP_SRC_X, "SRC_X", TM_DRM_ATOMIC_RANGE, 2, { 0, 0xffffffffLL }, { NULL } },
+    { TM_DRM_PROP_SRC_Y, "SRC_Y", TM_DRM_ATOMIC_RANGE, 2, { 0, 0xffffffffLL }, { NULL } },
+    { TM_DRM_PROP_SRC_W, "SRC_W", TM_DRM_ATOMIC_RANGE, 2, { 0, 0xffffffffLL }, { NULL } },
+    { TM_DRM_PROP_SRC_H, "SRC_H", TM_DRM_ATOMIC_RANGE, 2, { 0, 0xffffffffLL }, { NULL } },
+    { TM_DRM_PROP_IN_FORMATS, "IN_FORMATS", TM_DRM_PROP_BLOB | TM_DRM_PROP_IMMUTABLE, 0, { 0 }, { NULL } },
+    { TM_DRM_PROP_DAMAGE, "FB_DAMAGE_CLIPS", TM_DRM_ATOMIC_BLOB, 0, { 0 }, { NULL } },
+    { TM_DRM_PROP_ACTIVE, "ACTIVE", TM_DRM_ATOMIC_RANGE, 2, { 0, 1 }, { NULL } },
+    { TM_DRM_PROP_MODE_ID, "MODE_ID", TM_DRM_ATOMIC_BLOB, 0, { 0 }, { NULL } },
+    { TM_DRM_PROP_OUT_FENCE, "OUT_FENCE_PTR", TM_DRM_ATOMIC_RANGE, 2, { 0, -1 }, { NULL } },
+    { TM_DRM_PROP_PASSIVE_VRR, "PASSIVE_VRR_DISABLED", TM_DRM_PROP_RANGE, 2, { 0, 1 }, { NULL } },
 };
+
+static
+ULONG
+TmDrmModeBlobLocked(VOID)
+{
+    if (!TmDrm.CrtcActive)
+    {
+        return 0;
+    }
+    return TmDrm.AtomicMode != 0 ? TmDrm.AtomicMode : TmDrm.KernelModeBlob;
+}
 
 static
 ULONG
 TmDrmObjectProps(
     _In_ ULONG Id,
     _In_ ULONG Type,
-    _Out_writes_(8) PULONG Props,
-    _Out_writes_(8) PULONG64 Values,
+    _In_ BOOLEAN Atomic,
+    _Out_writes_(TM_DRM_PROPS_MAX) PULONG Props,
+    _Out_writes_(TM_DRM_PROPS_MAX) PULONG64 Values,
     _Out_ PBOOLEAN Found)
 {
+    ULONG n = 0;
+
+#define TM_DRM_ADD(P, V) do { Props[n] = (P); Values[n] = (ULONG64)(V); n++; } while (0)
     *Found = TRUE;
     if (Id == TM_DRM_ID_CONNECTOR && (Type == 0 || Type == TM_DRM_OBJ_CONNECTOR))
     {
-        Props[0] = TM_DRM_PROP_EDID; Values[0] = 0;
-        Props[1] = TM_DRM_PROP_DPMS; Values[1] = TmDrm.DpmsValue;
-        Props[2] = TM_DRM_PROP_LINK; Values[2] = 0;
-        Props[3] = TM_DRM_PROP_NONDESKTOP; Values[3] = 0;
-        Props[4] = TM_DRM_PROP_TILE; Values[4] = 0;
-        return 5;
+        TM_DRM_ADD(TM_DRM_PROP_EDID, 0);
+        TM_DRM_ADD(TM_DRM_PROP_DPMS, TmDrm.DpmsValue);
+        TM_DRM_ADD(TM_DRM_PROP_LINK, 0);
+        TM_DRM_ADD(TM_DRM_PROP_NONDESKTOP, 0);
+        TM_DRM_ADD(TM_DRM_PROP_TILE, 0);
+        if (Atomic)
+        {
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_ID, TmDrm.CrtcActive ? TM_DRM_ID_CRTC : 0);
+        }
+        return n;
     }
     if (Id == TM_DRM_ID_PLANE && (Type == 0 || Type == TM_DRM_OBJ_PLANE))
     {
-        Props[0] = TM_DRM_PROP_TYPE; Values[0] = 1;
-        return 1;
+        BOOLEAN On = (TmDrm.CrtcFb != NULL);
+
+        TM_DRM_ADD(TM_DRM_PROP_TYPE, 1);
+        if (Atomic)
+        {
+            TM_DRM_ADD(TM_DRM_PROP_FB_ID, On ? TmDrm.CrtcFb->Id : 0);
+            TM_DRM_ADD(TM_DRM_PROP_IN_FENCE, -1LL);
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_ID, On ? TM_DRM_ID_CRTC : 0);
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_X, 0);
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_Y, 0);
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_W, On ? TmDrm.Width : 0);
+            TM_DRM_ADD(TM_DRM_PROP_CRTC_H, On ? TmDrm.Height : 0);
+            TM_DRM_ADD(TM_DRM_PROP_SRC_X, 0);
+            TM_DRM_ADD(TM_DRM_PROP_SRC_Y, 0);
+            TM_DRM_ADD(TM_DRM_PROP_SRC_W, On ? (ULONG64)TmDrm.Width << 16 : 0);
+            TM_DRM_ADD(TM_DRM_PROP_SRC_H, On ? (ULONG64)TmDrm.Height << 16 : 0);
+        }
+        TM_DRM_ADD(TM_DRM_PROP_IN_FORMATS, TmDrm.FormatsBlob);
+        if (Atomic)
+        {
+            TM_DRM_ADD(TM_DRM_PROP_DAMAGE, 0);
+        }
+        return n;
     }
     if (Id == TM_DRM_ID_CRTC && (Type == 0 || Type == TM_DRM_OBJ_CRTC))
     {
-        Props[0] = TM_DRM_PROP_VRR; Values[0] = 0;
-        return 1;
+        if (Atomic)
+        {
+            TM_DRM_ADD(TM_DRM_PROP_ACTIVE, TmDrm.CrtcActive && !TmDrm.PowerOff);
+            TM_DRM_ADD(TM_DRM_PROP_MODE_ID, TmDrmModeBlobLocked());
+            TM_DRM_ADD(TM_DRM_PROP_OUT_FENCE, 0);
+        }
+        TM_DRM_ADD(TM_DRM_PROP_VRR, 0);
+        TM_DRM_ADD(TM_DRM_PROP_PASSIVE_VRR, 0);
+        return n;
     }
+#undef TM_DRM_ADD
     if (Id == TM_DRM_ID_ENCODER && (Type == 0 || Type == TM_DRM_OBJ_ENCODER))
     {
         return 0;
@@ -995,8 +1176,8 @@ TmDrmSetProperty(
     _In_ ULONG PropertyId,
     _In_ ULONG64 Value)
 {
-    ULONG Props[8];
-    ULONG64 Values[8];
+    ULONG Props[TM_DRM_PROPS_MAX];
+    ULONG64 Values[TM_DRM_PROPS_MAX];
     BOOLEAN Found;
     ULONG Count, i;
 
@@ -1004,7 +1185,7 @@ TmDrmSetProperty(
     {
         return -TM_EACCES;
     }
-    Count = TmDrmObjectProps(ObjectId, ObjectType, Props, Values, &Found);
+    Count = TmDrmObjectProps(ObjectId, ObjectType, FALSE, Props, Values, &Found);
     if (!Found)
     {
         return -TM_ENOENT;
@@ -1019,7 +1200,7 @@ TmDrmSetProperty(
         TmDrm.DpmsValue = Value;
         return 0;
     }
-    if (PropertyId == TM_DRM_PROP_VRR && Value == 0)
+    if ((PropertyId == TM_DRM_PROP_VRR || PropertyId == TM_DRM_PROP_PASSIVE_VRR) && Value == 0)
     {
         return 0;
     }
@@ -1255,6 +1436,7 @@ TmDrmSetCrtc(
     TmDrm.Vt = TmLinuxVtActive();
 #endif
     TmDrmSetCrtcLocked(Fb);
+    RtlCopyMemory(TmDrm.ModeData, &TmDrm.Mode, sizeof(TmDrm.ModeData));
     TmDrmUnlock();
     return 0;
 }
@@ -1377,12 +1559,13 @@ TmDrmGetResources(
 static
 LONG_PTR
 TmDrmGetConnector(
+    _In_ PTM_DRM_FILE Drm,
     _Inout_ PUCHAR Arg)
 {
-    ULONG Props[8];
-    ULONG64 Values[8];
+    ULONG Props[TM_DRM_PROPS_MAX];
+    ULONG64 Values[TM_DRM_PROPS_MAX];
     BOOLEAN Found;
-    ULONG PropCount = TmDrmObjectProps(TM_DRM_ID_CONNECTOR, TM_DRM_OBJ_CONNECTOR, Props, Values, &Found);
+    ULONG PropCount = TmDrmObjectProps(TM_DRM_ID_CONNECTOR, TM_DRM_OBJ_CONNECTOR, Drm->Atomic, Props, Values, &Found);
     ULONG Encoders[1] = { TM_DRM_ID_ENCODER };
     ULONG Dpi = TmDrm.Fb.Dpi ? TmDrm.Fb.Dpi : 96;
     UCHAR Mode[68];
@@ -1481,12 +1664,13 @@ TmDrmGetProperty(
 static
 LONG_PTR
 TmDrmObjGetProperties(
+    _In_ PTM_DRM_FILE Drm,
     _Inout_ PUCHAR Arg)
 {
-    ULONG Props[8];
-    ULONG64 Values[8];
+    ULONG Props[TM_DRM_PROPS_MAX];
+    ULONG64 Values[TM_DRM_PROPS_MAX];
     BOOLEAN Found;
-    ULONG Count = TmDrmObjectProps(*(PULONG)(Arg + 20), *(PULONG)(Arg + 24), Props, Values, &Found);
+    ULONG Count = TmDrmObjectProps(*(PULONG)(Arg + 20), *(PULONG)(Arg + 24), Drm->Atomic, Props, Values, &Found);
 
     if (!Found)
     {
@@ -1547,6 +1731,362 @@ TmDrmGetFb(
         *(PULONG)(Arg + 16) = 32;
         *(PULONG)(Arg + 20) = 24;
         *(PULONG)(Arg + 24) = Handle;
+    }
+    TmDrmUnlock();
+    return 0;
+}
+
+typedef struct _TM_DRM_ATOMIC_STATE
+{
+    BOOLEAN Active;
+    ULONG ModeId;
+    UCHAR Mode[68];
+    ULONG ConnCrtc;
+    ULONG FbId;
+    PTM_DRM_FB Fb;
+    ULONG PlaneCrtc;
+    LONG64 CrtcX, CrtcY;
+    ULONG64 CrtcW, CrtcH, SrcX, SrcY, SrcW, SrcH;
+    BOOLEAN CrtcTouched;
+    BOOLEAN OthersTouched;
+} TM_DRM_ATOMIC_STATE;
+
+static
+LONG_PTR
+TmDrmAtomicSetLocked(
+    _Inout_ TM_DRM_ATOMIC_STATE *New,
+    _In_ ULONG Object,
+    _In_ ULONG Property,
+    _In_ ULONG64 Value)
+{
+    ULONG Props[TM_DRM_PROPS_MAX];
+    ULONG64 Values[TM_DRM_PROPS_MAX];
+    BOOLEAN Found;
+    ULONG Count, i;
+
+    Count = TmDrmObjectProps(Object, 0, TRUE, Props, Values, &Found);
+    if (!Found)
+    {
+        return -TM_ENOENT;
+    }
+    for (i = 0; i < Count && Props[i] != Property; i++);
+    if (i == Count)
+    {
+        return -TM_ENOENT;
+    }
+    if (Object == TM_DRM_ID_CRTC)
+    {
+        New->CrtcTouched = TRUE;
+    }
+    else
+    {
+        New->OthersTouched = TRUE;
+    }
+    switch (Property)
+    {
+        case TM_DRM_PROP_FB_ID:
+            if (Value == 0)
+            {
+                New->Fb = NULL;
+            }
+            else if (Value > 0xffffffffULL || (New->Fb = TmDrmFindFbLocked((ULONG)Value)) == NULL)
+            {
+                return -TM_EINVAL;
+            }
+            New->FbId = (ULONG)Value;
+            return 0;
+        case TM_DRM_PROP_IN_FENCE:
+            return ((LONG64)Value == -1) ? 0 : -TM_EINVAL;
+        case TM_DRM_PROP_CRTC_ID:
+            if (Value != 0 && Value != TM_DRM_ID_CRTC)
+            {
+                return -TM_EINVAL;
+            }
+            if (Object == TM_DRM_ID_CONNECTOR)
+            {
+                New->ConnCrtc = (ULONG)Value;
+            }
+            else
+            {
+                New->PlaneCrtc = (ULONG)Value;
+            }
+            if (Value != 0)
+            {
+                New->CrtcTouched = TRUE;
+            }
+            return 0;
+        case TM_DRM_PROP_CRTC_X:
+        case TM_DRM_PROP_CRTC_Y:
+            if ((LONG64)Value < -0x80000000LL || (LONG64)Value > 0x7fffffffLL)
+            {
+                return -TM_EINVAL;
+            }
+            *(Property == TM_DRM_PROP_CRTC_X ? &New->CrtcX : &New->CrtcY) = (LONG64)Value;
+            return 0;
+        case TM_DRM_PROP_CRTC_W:
+        case TM_DRM_PROP_CRTC_H:
+            if (Value > 0x7fffffffULL)
+            {
+                return -TM_EINVAL;
+            }
+            *(Property == TM_DRM_PROP_CRTC_W ? &New->CrtcW : &New->CrtcH) = Value;
+            return 0;
+        case TM_DRM_PROP_SRC_X:
+        case TM_DRM_PROP_SRC_Y:
+        case TM_DRM_PROP_SRC_W:
+        case TM_DRM_PROP_SRC_H:
+            if (Value > 0xffffffffULL)
+            {
+                return -TM_EINVAL;
+            }
+            *(Property == TM_DRM_PROP_SRC_X ? &New->SrcX : Property == TM_DRM_PROP_SRC_Y ? &New->SrcY :
+              Property == TM_DRM_PROP_SRC_W ? &New->SrcW : &New->SrcH) = Value;
+            return 0;
+        case TM_DRM_PROP_DAMAGE:
+            return (Value == 0 || (Value <= 0xffffffffULL && TmDrmFindBlobLocked((ULONG)Value) != NULL)) ? 0 : -TM_EINVAL;
+        case TM_DRM_PROP_ACTIVE:
+            if (Value > 1)
+            {
+                return -TM_EINVAL;
+            }
+            New->Active = (BOOLEAN)Value;
+            return 0;
+        case TM_DRM_PROP_MODE_ID:
+        {
+            PTM_DRM_BLOB Blob;
+
+            if (Value == 0)
+            {
+                New->ModeId = 0;
+                return 0;
+            }
+            Blob = (Value <= 0xffffffffULL) ? TmDrmFindBlobLocked((ULONG)Value) : NULL;
+            if (Blob == NULL || Blob->Length != sizeof(New->Mode))
+            {
+                return -TM_EINVAL;
+            }
+            New->ModeId = (ULONG)Value;
+            RtlCopyMemory(New->Mode, Blob->Data, sizeof(New->Mode));
+            return 0;
+        }
+        case TM_DRM_PROP_OUT_FENCE:
+        case TM_DRM_PROP_VRR:
+        case TM_DRM_PROP_PASSIVE_VRR:
+            return (Value == 0) ? 0 : -TM_EINVAL;
+        case TM_DRM_PROP_LINK:
+            return (Value == 0) ? 0 : -TM_EINVAL;
+        default:
+            return -TM_EINVAL;
+    }
+}
+
+static
+LONG_PTR
+TmDrmAtomic(
+    _In_ PTM_DRM_FILE Drm,
+    _In_ PUCHAR Arg)
+{
+    ULONG Flags = *(PULONG)(Arg + 0), ObjCount = *(PULONG)(Arg + 4);
+    ULONG64 ObjsPtr = *(PULONG64)(Arg + 8), CountsPtr = *(PULONG64)(Arg + 16);
+    ULONG64 PropsPtr = *(PULONG64)(Arg + 24), ValuesPtr = *(PULONG64)(Arg + 32);
+    ULONG64 Reserved = *(PULONG64)(Arg + 40), UserData = *(PULONG64)(Arg + 48);
+    ULONG Objs[64], Counts[64], Props[256], Total = 0, i, k;
+    ULONG64 Values[256];
+    TM_DRM_ATOMIC_STATE New;
+    BOOLEAN WasEnabled, WasActive, Enabled, Modeset;
+    LONG_PTR Result = 0;
+    PTM_DRM_FB Waiting = NULL;
+
+    if (!TmDrmIsMaster(Drm))
+    {
+        return -TM_EACCES;
+    }
+    if (!Drm->Atomic || (Flags & ~TM_DRM_ATOMIC_FLAGS) || Reserved != 0 ||
+        ((Flags & TM_DRM_ATOMIC_TEST_ONLY) && (Flags & TM_DRM_ATOMIC_EVENT)) ||
+        (Flags & TM_DRM_ATOMIC_ASYNC))
+    {
+        return -TM_EINVAL;
+    }
+    if (ObjCount > RTL_NUMBER_OF(Objs))
+    {
+        return -TM_ENOSPC;
+    }
+    if (ObjCount != 0 &&
+        (TmLinuxCopyFromUser(Objs, (PVOID)(ULONG_PTR)ObjsPtr, ObjCount * 4, 1) != 0 ||
+         TmLinuxCopyFromUser(Counts, (PVOID)(ULONG_PTR)CountsPtr, ObjCount * 4, 1) != 0))
+    {
+        return -TM_EFAULT;
+    }
+    for (i = 0; i < ObjCount; i++)
+    {
+        if (Counts[i] > RTL_NUMBER_OF(Props) - Total)
+        {
+            return -TM_ENOSPC;
+        }
+        Total += Counts[i];
+    }
+    if (Total != 0 &&
+        (TmLinuxCopyFromUser(Props, (PVOID)(ULONG_PTR)PropsPtr, Total * 4, 1) != 0 ||
+         TmLinuxCopyFromUser(Values, (PVOID)(ULONG_PTR)ValuesPtr, Total * 8, 1) != 0))
+    {
+        return -TM_EFAULT;
+    }
+
+    TmDrmLock();
+    WasEnabled = TmDrm.CrtcActive;
+    WasActive = TmDrm.CrtcActive && !TmDrm.PowerOff;
+    RtlZeroMemory(&New, sizeof(New));
+    New.Active = WasActive;
+    New.ModeId = TmDrmModeBlobLocked();
+    if (WasEnabled)
+    {
+        RtlCopyMemory(New.Mode, TmDrm.ModeData, sizeof(New.Mode));
+        New.ConnCrtc = TM_DRM_ID_CRTC;
+    }
+    if (TmDrm.CrtcFb != NULL)
+    {
+        New.Fb = TmDrm.CrtcFb;
+        New.FbId = TmDrm.CrtcFb->Id;
+        New.PlaneCrtc = TM_DRM_ID_CRTC;
+        New.CrtcW = TmDrm.Width;
+        New.CrtcH = TmDrm.Height;
+        New.SrcW = (ULONG64)TmDrm.Width << 16;
+        New.SrcH = (ULONG64)TmDrm.Height << 16;
+    }
+    for (i = 0, k = 0; i < ObjCount && Result == 0; i++)
+    {
+        ULONG n;
+
+        for (n = 0; n < Counts[i] && Result == 0; n++, k++)
+        {
+            Result = TmDrmAtomicSetLocked(&New, Objs[i], Props[k], Values[k]);
+        }
+        if (Counts[i] == 0)
+        {
+            BOOLEAN Found;
+            ULONG P[TM_DRM_PROPS_MAX];
+            ULONG64 V[TM_DRM_PROPS_MAX];
+
+            TmDrmObjectProps(Objs[i], 0, TRUE, P, V, &Found);
+            Result = Found ? 0 : -TM_ENOENT;
+        }
+    }
+    if (Result != 0)
+    {
+        TmDrmUnlock();
+        return Result;
+    }
+
+    if (New.OthersTouched && (New.PlaneCrtc != 0 || New.ConnCrtc != 0 || WasEnabled))
+    {
+        New.CrtcTouched = TRUE;
+    }
+    Enabled = (New.ModeId != 0);
+    if ((New.Active && !Enabled) ||
+        (Enabled && (!TmDrmModeMatches(New.Mode) || New.ConnCrtc != TM_DRM_ID_CRTC || New.Fb == NULL ||
+                     New.PlaneCrtc != TM_DRM_ID_CRTC)) ||
+        (!Enabled && (New.ConnCrtc != 0 || New.Fb != NULL || New.PlaneCrtc != 0)) ||
+        ((New.Fb == NULL) != (New.PlaneCrtc == 0)))
+    {
+        TmDrmUnlock();
+        return -TM_EINVAL;
+    }
+    if (New.Fb != NULL &&
+        (New.CrtcX != 0 || New.CrtcY != 0 || New.CrtcW != TmDrm.Width || New.CrtcH != TmDrm.Height ||
+         New.SrcX != 0 || New.SrcY != 0 || New.SrcW != ((ULONG64)TmDrm.Width << 16) ||
+         New.SrcH != ((ULONG64)TmDrm.Height << 16) || New.Fb->Width < TmDrm.Width || New.Fb->Height < TmDrm.Height))
+    {
+        TmDrmUnlock();
+        return -TM_EINVAL;
+    }
+    Modeset = (Enabled != WasEnabled) || (New.Active != WasActive) ||
+              (Enabled && WasEnabled && RtlCompareMemory(New.Mode, TmDrm.ModeData, sizeof(New.Mode)) != sizeof(New.Mode));
+    if (Modeset && !(Flags & TM_DRM_ATOMIC_MODESET))
+    {
+        TmDrmUnlock();
+        return -TM_EINVAL;
+    }
+    if ((Flags & TM_DRM_ATOMIC_EVENT) && (!New.CrtcTouched || (!New.Active && !WasActive)))
+    {
+        TmDrmUnlock();
+        return -TM_EINVAL;
+    }
+    if (TmDrm.PendingFb != NULL && (Flags & TM_DRM_ATOMIC_NONBLOCK))
+    {
+        TmDrmUnlock();
+        return -TM_EBUSY;
+    }
+    if (Flags & TM_DRM_ATOMIC_TEST_ONLY)
+    {
+        TmDrmUnlock();
+        return 0;
+    }
+    if ((Flags & TM_DRM_ATOMIC_EVENT) && Drm->EventBytes + 32 > TM_DRM_EVENT_SPACE)
+    {
+        TmDrmUnlock();
+        return -TM_ENOMEM;
+    }
+    while (TmDrm.PendingFb != NULL)
+    {
+        LARGE_INTEGER Delay;
+
+        TmDrmUnlock();
+        Delay.QuadPart = -20000;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        TmDrmLock();
+    }
+
+    if (!Enabled)
+    {
+        if (TmDrm.CrtcFb != NULL)
+        {
+            TmDrmSetCrtcLocked(NULL);
+        }
+        if (Flags & TM_DRM_ATOMIC_EVENT)
+        {
+            TmDrmQueueEventLocked(Drm, TM_DRM_EVENT_FLIP, UserData);
+        }
+    }
+    else if (Modeset || (New.Fb != TmDrm.CrtcFb && !New.Active))
+    {
+#ifdef ENABLE_TM_LINUX_VT
+        TmDrm.Vt = TmLinuxVtActive();
+#endif
+        TmDrmSetCrtcLocked(New.Fb);
+        TmDrm.PowerOff = !New.Active;
+        TmDrm.AtomicMode = New.ModeId;
+        RtlCopyMemory(TmDrm.ModeData, New.Mode, sizeof(New.Mode));
+        if (Flags & TM_DRM_ATOMIC_EVENT)
+        {
+            TmDrmQueueEventLocked(Drm, TM_DRM_EVENT_FLIP, UserData);
+        }
+    }
+    else
+    {
+        if (New.ModeId != TmDrmModeBlobLocked())
+        {
+            TmDrm.AtomicMode = New.ModeId;
+        }
+        New.Fb->Ref++;
+        TmDrm.PendingFb = New.Fb;
+        TmDrm.PendingFile = Drm;
+        TmDrm.PendingEvent = (Flags & TM_DRM_ATOMIC_EVENT) != 0;
+        TmDrm.PendingUserData = UserData;
+        TmDrm.Dirty = TRUE;
+        KeSetEvent(&TmDrm.Wake, IO_NO_INCREMENT, FALSE);
+        if (!(Flags & TM_DRM_ATOMIC_NONBLOCK))
+        {
+            Waiting = New.Fb;
+        }
+    }
+    while (Waiting != NULL && TmDrm.PendingFb == Waiting)
+    {
+        LARGE_INTEGER Delay;
+
+        TmDrmUnlock();
+        Delay.QuadPart = -20000;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        TmDrmLock();
     }
     TmDrmUnlock();
     return 0;
@@ -1687,7 +2227,16 @@ TmDrmDispatch(
                     Drm->Universal = (BOOLEAN)Value;
                     return 0;
                 case 3:
-                    return -TM_EOPNOTSUPP;
+                    if (Value > 2)
+                    {
+                        return -TM_EINVAL;
+                    }
+                    Drm->Atomic = (Value != 0);
+                    if (Value != 0)
+                    {
+                        Drm->Universal = TRUE;
+                    }
+                    return 0;
                 default:
                     return -TM_EINVAL;
             }
@@ -1819,7 +2368,7 @@ TmDrmDispatch(
             return 0;
 
         case 0xa7:
-            return TmDrmGetConnector(Arg);
+            return TmDrmGetConnector(Drm, Arg);
 
         case 0xaa:
             return TmDrmGetProperty(Arg);
@@ -2017,14 +2566,14 @@ TmDrmDispatch(
         }
 
         case 0xb9:
-            return TmDrmObjGetProperties(Arg);
+            return TmDrmObjGetProperties(Drm, Arg);
 
         case 0xba:
             return TmDrmSetProperty(Drm, *(PULONG)(Arg + 12), *(PULONG)(Arg + 16), *(PULONG)(Arg + 8),
                                     *(PULONG64)(Arg + 0));
 
         case 0xbc:
-            return -TM_EOPNOTSUPP;
+            return TmDrmAtomic(Drm, Arg);
 
         case 0xbd:
         {

@@ -242,6 +242,9 @@ TmLinuxTtyPutOutput(
      * waits instead (TmLinuxTtyWrite) */
     if (Tty->Vt != 0)
     {
+#ifdef ENABLE_TM_LINUX_VT
+        TmLinuxVtConsoleWrite(Tty->Vt, Char);
+#endif
         return;
     }
     if (Tty->OutputCount < TM_TTY_OUTPUT)
@@ -1805,6 +1808,9 @@ TmLinuxTtyConsoleCreate(
     }
     Tty->Vt = Vt;
     Tty->Index = 0x80000000 | Vt;
+#ifdef ENABLE_TM_LINUX_VT
+    TmLinuxVtConsoleSize(&Tty->Winsize[0], &Tty->Winsize[1]);
+#endif
     Tty->Termios.c_iflag |= TM_IUTF8;
     if (Node != NULL)
     {
