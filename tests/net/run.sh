@@ -6,6 +6,7 @@
 #
 # Usage: tests/net/run.sh [--model e1000e|virtio-net-pci|pcnet|rtl8139|none] [--out DIR] [--iso PATH]
 #                         [--launcher FILE.cmd] [--add FILE]...
+# --boot-entry N chooses boot menu entry N (0 is the first; UEFI only).
 # --mem sets the guest RAM in MiB (default 2048). --uefi boots q35 with OVMF (the
 # firmware frame buffer is then /dev/dri/card0) and takes a QEMU screendump
 # into OUT/shots for every "SHOT <name>" line in the serial log.
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
         --uefi) UEFI=1; shift ;;
         --launcher) LAUNCHER="$2"; shift 2 ;;
         --add) ADD+=("$2"); shift 2 ;;
+        --boot-entry) export TM_BOOT_ENTRY="$2"; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done

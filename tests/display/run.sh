@@ -6,7 +6,8 @@
 #  - Linux: the host's kernel (/boot/vmlinuz-linux*) with the test as /init.
 #  - TimeOS: the boot CD with the test started by the NT launcher.
 # Needs: gcc, cpio, mkisofs, qemu-system-x86_64, OVMF (edk2).
-# Usage: tests/display/run.sh [--out DIR] [--linux-only|--timeos-only] [--kernel VMLINUZ]
+# --test l40_atomic runs tests/linux-abi/l40_atomic.c instead (atomic modesetting).
+# Usage: tests/display/run.sh [--out DIR] [--linux-only|--timeos-only] [--kernel VMLINUZ] [--test l37_drm|l40_atomic]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -15,12 +16,14 @@ OUT="${TMPDIR:-/tmp}/timeos-display"
 KERNEL=""
 RUN_LINUX=1
 RUN_TIMEOS=1
+TEST=l37_drm
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT="$2"; shift 2 ;;
         --kernel) KERNEL="$2"; shift 2 ;;
         --linux-only) RUN_TIMEOS=0; shift ;;
         --timeos-only) RUN_LINUX=0; shift ;;
+        --test) TEST="$2"; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -36,7 +39,9 @@ KVM=()
 if [ -w /dev/kvm ]; then KVM=(-enable-kvm -cpu host); fi
 FW=(-drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$OUT/vars.fd")
 gcc -nostdlib -static -fno-pie -no-pie -fno-stack-protector -fno-builtin -O2 \
-    -o "$OUT/l37drm.exe" "$ROOT/tests/linux-abi/l37_drm.c"
+    -o "$OUT/l37drm.exe" "$ROOT/tests/linux-abi/$TEST.c"
+TAG="L$(echo "$TEST" | sed 's/^l\([0-9]*\).*/\1/')"
+export TM_DISPLAY_TAG="$TAG"
 rc=0
 
 if [ $RUN_LINUX = 1 ]; then
@@ -60,9 +65,9 @@ if [ $RUN_LINUX = 1 ]; then
     kill $QPID 2>/dev/null || true
     wait $QPID 2>/dev/null || true
     echo "== Linux ($(basename "$KERNEL"))"
-    { grep -a 'L37 ' "$OUT/linux.log" | tr -d '\r'; cat "$OUT/linux-screen.txt"; } > "$OUT/linux.txt" || true
+    { grep -a "$TAG "'' "$OUT/linux.log" | tr -d '\r'; cat "$OUT/linux-screen.txt"; } > "$OUT/linux.txt" || true
     cat "$OUT/linux.txt"
-    grep -q 'L37 DONE 0' "$OUT/linux.txt" && ! grep -q 'SCREENCHECK.* bad' "$OUT/linux.txt" || rc=1
+    grep -q "$TAG "'DONE 0' "$OUT/linux.txt" && ! grep -q 'SCREENCHECK.* bad' "$OUT/linux.txt" || rc=1
 fi
 
 if [ $RUN_TIMEOS = 1 ]; then
@@ -84,10 +89,10 @@ if [ $RUN_TIMEOS = 1 ]; then
     kill $QPID 2>/dev/null || true
     wait $QPID 2>/dev/null || true
     echo "== TimeOS"
-    { grep -a 'L37 ' "$OUT/serial.log" | sed 's/^\[[^]]*\] //; s/^\[TTY\] //' | tr -d '\r'; cat "$OUT/timeos-screen.txt"; } > "$OUT/timeos.txt" || true
+    { grep -a "$TAG "'' "$OUT/serial.log" | sed 's/^\[[^]]*\] //; s/^\[TTY\] //' | tr -d '\r'; cat "$OUT/timeos-screen.txt"; } > "$OUT/timeos.txt" || true
     cat "$OUT/timeos.txt"
     grep -a -A30 'Fatal System Error\|Entered debugger' "$OUT/serial.log" | head -40 || true
-    grep -q 'L37 DONE 0' "$OUT/timeos.txt" && ! grep -q 'SCREENCHECK.* bad' "$OUT/timeos.txt" || rc=1
+    grep -q "$TAG "'DONE 0' "$OUT/timeos.txt" && ! grep -q 'SCREENCHECK.* bad' "$OUT/timeos.txt" || rc=1
 fi
 [ $rc = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"
 exit $rc
