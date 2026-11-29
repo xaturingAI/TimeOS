@@ -1,6 +1,51 @@
 # TimeOS Status
 
-## Current status (2026-11-29, latest): NT services under Dinit, Task Manager services tab, boot messages
+## Current status (2026-11-29, latest): toward KDE: Mesa, KWin, DRM PRIME, process-exit fix
+
+**Problem:** owner: start testing KDE and make the code changes it needs. First probe
+(`tests/alpine/kde.sh`): Mesa's llvmpipe drew through GBM, but kmscube could not be ended
+(`kill -9` had no effect) and kept the display; KWin started but showed nothing
+(`gbm_bo_get_fd_for_plane() failed: Not supported`, then "Atomic modeset test failed!
+Permission denied" because the dead kmscube still held DRM master).
+
+**Done** (uncommitted)
+- **DRM PRIME** (`tmabi_linux_drm.c`, wired in `tmabi_linux_mmap.c`, `_event.c`, `_fs.c`,
+  `tmabi_linux.c`): `PRIME_HANDLE_TO_FD`/`PRIME_FD_TO_HANDLE`, `GET_CAP(PRIME)` = 3, and the
+  dma-buf descriptor (mmap, lseek, poll, `DMA_BUF_IOCTL_SYNC`, `/dmabuf:` link), one open file
+  per buffer as Linux. `docs/design/linux-drm.md` step 4.
+- **Process exit with several threads** (`ntoskrnl/ps/kill.c`): `PspTerminateProcess` ended
+  the threads of the list one by one and, reaching the calling thread, ended it at once, so
+  the threads after it were never ended. A Linux program whose main thread called
+  `exit_group` (kmscube when its input closed) left its other threads running in a process
+  marked as exiting, which then ignored every signal. Now every other thread is ended and the
+  caller last, as `NtTerminateProcess` does.
+- Tests: `tests/linux-abi/l44_prime.c`, `l45_exitgroup.c` (in the suite),
+  `tests/alpine/gl-kill.sh` (kmscube ended by SIGTERM six times), `tests/alpine/kde.sh`
+  (Mesa, Weston GL, KWin with clients; screendumps).
+- Design `docs/design/desktop-at-boot.md` (proposal): SDDM with a choice of Plasma or the NT
+  desktop, persistent root step 2 (file data paged from disk), cgroups for elogind.
+
+**Verified** (QEMU)
+- `l44_prime`: 51/51 on Linux 7.3 (simpledrm) and TimeOS. `l45_exitgroup`: 6/6 on Linux 7.3
+  and TimeOS; 1/6 on the old kernel (the bug is caught).
+- `gl-kill.sh` 13/13; `kde.sh` 16/16: kmscube (llvmpipe), Weston with the GL renderer and
+  `weston-simple-egl`, KWin 6 compositing on `/dev/dri/card0` with an EGL client and
+  `weston-terminal` on the screen (screendump), KWin exits and the NT desktop is back.
+- Regressions on this image: `l37_drm`, `l40_atomic` PASS; full `tests/linux-abi/run.sh`
+  RESULT: PASS (command survey ok=155 fail=6 as before); boot-services 10/10,
+  dinit-services 8/8, nt-pipe 3/3, nt-services 15/15, console 7/7, apk-perm 1/1, no
+  0xc0000142 dialogs.
+
+**Not yet:** dma-buf sync_file ioctls and the render node (`-ENOTTY`, none); KWin runs as
+root without logind; Plasma's shell not tried; KDE packages are downloaded into memory at
+every boot (one `apk add kwin` stalled once at 170 s with the guest idle; the next run took
+4 minutes; a watchdog in `kde.sh` now dumps the processes if it happens again).
+
+**Next:** commit (owner), then Plasma under KWin as root; then the design's kernel steps
+after owner approval (disk-backed persistent root, cgroups, a page file created without the
+NT session).
+
+## Earlier (2026-11-29): NT services under Dinit, Task Manager services tab, boot messages
 
 **Problem:** owner's order: fix the two bugs found last time (apk's "failed to preserve
 permission", Dinit stopping the boot when a service times out); NT services in Dinit shown

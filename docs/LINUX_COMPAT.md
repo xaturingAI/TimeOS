@@ -44,6 +44,14 @@ builds it and gathers both). The build refuses a dynamic busybox without the
 loader, and a glibc-linked one. **[booted]**: Dinit's `busybox-install`, the
 busybox shell test (158/158) and Dinit boot run with the dynamic `/bin/busybox`.
 
+## Changes 2026-11-29, later (tests `l44_prime.c` 51 checks, `l45_exitgroup.c` 6 checks; the same binaries on Linux 7.3 are the reference, same answers)
+
+| # | Syscall | Status | Notes |
+|---|---|---|---|
+| 231 / 60 / 62 / 234 | exit_group, exit, kill, tgkill **[booted]** | fixed | A thread ending its own multi-threaded process (exit_group, or a fatal signal to itself or its process) ended only the threads listed before it; the others kept running in a process already marked as exiting, which took no more signals (kill -9 had no effect) and kept its files (KWin found the DRM device still held by a dead kmscube). `PspTerminateProcess` now ends every other thread and the caller last. `l45_exitgroup.c`: 6/6 on Linux 7.3 and TimeOS, 1/6 with the old kernel |
+| 16 | ioctl on `/dev/dri/card0`: `PRIME_HANDLE_TO_FD`, `PRIME_FD_TO_HANDLE` **[booted]** | done | Dumb buffers as dma-buf descriptors (`GET_CAP(PRIME)` = import and export). `docs/design/linux-drm.md` step 4 |
+| | dma-buf descriptor: mmap, lseek, poll, `DMA_BUF_IOCTL_SYNC` | partial | As Linux 7.3 simpledrm in `l44_prime.c`; `EXPORT_SYNC_FILE`, `IMPORT_SYNC_FILE`, `SET_NAME` are `-ENOTTY` (no sync_file yet) |
+
 ## Changes 2026-11-29 (tests `l42_fchmodat2.c` 12 checks, `l43_getpgid.c` 7 checks; the same binaries on Linux 7.3 are the reference, same answers)
 
 | # | Syscall | Status | Notes |
