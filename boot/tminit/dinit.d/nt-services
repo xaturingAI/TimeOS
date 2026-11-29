@@ -1,0 +1,9 @@
+# The NT services as Dinit services: one nt-svc@NAME for every auto-start
+# NT service (tm-nt-services asks the Service Control Manager). The script
+# needs /bin/sh, which busybox-install creates before linux-base starts.
+type = scripted
+command = /usr/sbin/tm-nt-services
+depends-on = nt-session
+waits-for = linux-base
+start-timeout = 300
+logfile = /tmp/nt-services.log

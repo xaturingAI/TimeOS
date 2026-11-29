@@ -80,6 +80,13 @@ add_cd_file(TARGET tm_dinit FILE "${_tm_dinit_out}/shutdown"
             DESTINATION reactos/TimeOS/linux/sbin FOR all)
 add_cd_file(TARGET tm_dinit FILE "${_tm_dinit_out}/tm-ntsession"
             DESTINATION reactos/TimeOS/linux/sbin FOR all)
+# Shell scripts (need busybox): NT services for Dinit, tmctl
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tm-nt-services"
+            DESTINATION reactos/TimeOS/linux/sbin FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tm-boot-text-off"
+            DESTINATION reactos/TimeOS/linux/sbin FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tmctl"
+            DESTINATION reactos/TimeOS/linux/bin FOR all)
 foreach(_prog dinitctl dinit-check dinit-monitor)
     add_cd_file(TARGET tm_dinit FILE "${_tm_dinit_out}/${_prog}"
                 DESTINATION reactos/TimeOS/linux/bin FOR all)

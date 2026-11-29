@@ -1,0 +1,5 @@
+# The D-Bus system bus (Alpine root): elogind, polkit and KDE need it.
+type = process
+command = /usr/sbin/tm-alpine-session dbus
+depends-on = alpine-session
+logfile = /tmp/dbus.log

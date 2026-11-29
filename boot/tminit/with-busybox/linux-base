@@ -2,7 +2,14 @@
 # images built with TM_BUSYBOX_BINARY set: it adds the busybox applet links,
 # so that later services can be shell scripts.
 #
-# "waits-for": if the links cannot be made the boot still goes on.
+# "waits-for": a service that fails (for example the session services in an
+# image without the alpine-session package) does not hold up the boot.
+#   udev-trigger  devices announced to udevd (needs udevd, alpine-session)
+#   dbus          D-Bus system bus
+#   seatd         seat manager for Wayland compositors
 
 type = internal
 waits-for = busybox-install
+waits-for = udev-trigger
+waits-for = dbus
+waits-for = seatd

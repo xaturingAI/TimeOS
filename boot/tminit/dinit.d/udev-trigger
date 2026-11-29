@@ -1,0 +1,6 @@
+# Announce the devices present at boot to udevd and wait until it is done.
+type = scripted
+command = /usr/sbin/tm-alpine-session udev-trigger
+depends-on = udevd
+start-timeout = 60
+logfile = /tmp/udev-trigger.log

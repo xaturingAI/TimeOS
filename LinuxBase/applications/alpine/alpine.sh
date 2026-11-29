@@ -9,10 +9,14 @@
 R=${ALPINE_ROOT:-/alpine}
 S=/usr/share/timeos/alpine
 
+# The root with the session services (LinuxBase package alpine-session)
+# when the image has it, else the plain minirootfs.
+T="$S/minirootfs.tar.gz"
+[ -f "$S/rootfs-session.tar.gz" ] && T="$S/rootfs-session.tar.gz"
 if [ ! -f "$R/etc/alpine-release" ]; then
     echo "alpine: unpacking the Alpine root into $R (first use) ..." >&2
-    mkdir -p "$R" && tar -xzf "$S/minirootfs.tar.gz" -C "$R" ||
-        { echo "alpine: could not unpack $S/minirootfs.tar.gz" >&2; exit 1; }
+    mkdir -p "$R" && tar -xzf "$T" -C "$R" ||
+        { echo "alpine: could not unpack $T" >&2; exit 1; }
 fi
 
 for d in dev proc sys tmp; do

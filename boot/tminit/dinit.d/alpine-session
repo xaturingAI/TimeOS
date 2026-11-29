@@ -1,0 +1,8 @@
+# Unpack the Alpine root and install the session service packages shipped in
+# the image (LinuxBase package alpine-session). Fails harmlessly (nothing
+# below it starts) when the image has no Alpine.
+type = scripted
+command = /usr/sbin/tm-alpine-session install
+depends-on = busybox-install
+start-timeout = 300
+logfile = /tmp/alpine-session.log

@@ -1,0 +1,12 @@
+# One NT service, as nt-svc@NAME (for example nt-svc@EventLog; Dinit reads
+# this file for every nt-svc@ name and puts NAME in $1): Dinit
+# watches it through tm-ntsvc.exe, a Windows program run from Linux
+# (docs/design/linux-pe-exec.md). Started for every auto-start NT service by
+# nt-services; `dinitctl start nt-svc@NAME` and `stop` work for any service.
+type = process
+command = /System/NT/system32/tm-ntsvc.exe watch $1
+stop-command = /System/NT/system32/tm-ntsvc.exe stop $1
+depends-on = nt-session
+restart = false
+start-timeout = 120
+logfile = /tmp/nt-svc.log

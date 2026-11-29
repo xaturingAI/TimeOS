@@ -1,0 +1,20 @@
+#!/bin/sh
+# tm-nt-services: run by the Dinit service "nt-services" once the NT session
+# is up. Starts one Dinit service nt-svc@NAME (boot/tminit/dinit.d/nt-svc)
+# for every auto-start NT service, so `dinitctl list` and `tmctl services`
+# show each of them. The Service Control Manager still starts them itself;
+# Dinit watches them and can stop and start them
+# (docs/design/dinit-init.md, stage 3).
+NTSVC=/System/NT/system32/tm-ntsvc.exe
+# The NT side may still be coming up (Windows programs cannot start before
+# the session's subsystem is there): try for up to two minutes
+i=0
+until names=$("$NTSVC" list-auto | tr -d '\r'); [ -n "$names" ]; do
+    i=$((i + 1))
+    [ $i -ge 60 ] && { echo "tm-nt-services: tm-ntsvc.exe list-auto failed" >&2; exit 1; }
+    sleep 2
+done
+for name in $names; do
+    dinitctl --quiet start --no-wait "nt-svc@$name" || echo "tm-nt-services: could not start nt-svc@$name" >&2
+done
+exit 0

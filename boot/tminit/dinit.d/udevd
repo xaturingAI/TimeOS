@@ -1,0 +1,6 @@
+# eudev's device manager: /dev/input and /dev/dri events for libinput and
+# compositors (Alpine root).
+type = process
+command = /usr/sbin/tm-alpine-session udevd
+depends-on = alpine-session
+logfile = /tmp/udevd.log

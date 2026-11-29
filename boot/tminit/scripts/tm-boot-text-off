@@ -1,0 +1,4 @@
+#!/bin/sh
+# tm-boot-text-off: tell the kernel the boot is far enough to show the NT
+# desktop instead of the boot text (Dinit service boot-text-off).
+printf 'boot-text off' > /dev/tminit

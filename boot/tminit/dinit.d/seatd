@@ -1,0 +1,6 @@
+# seatd: gives compositors run by members of group "seat" their DRM and
+# input devices and switches sessions with the virtual consoles.
+type = process
+command = /usr/sbin/tm-alpine-session seatd
+depends-on = alpine-session
+logfile = /tmp/seatd.log

@@ -1,0 +1,45 @@
+#!/bin/sh
+# tmctl: TimeOS system control.
+#   tmctl services [--all]   every service Dinit knows with a tag: [Linux] or
+#                            [NT]; --all adds the NT services and drivers the
+#                            Service Control Manager has that Dinit does not
+#                            supervise, tagged [NT-scm] and [NT-driver]
+#   tmctl services --tsv     the same as tab-separated lines for programs:
+#                            TAG NAME STATE (Task Manager reads this)
+#   tmctl start|stop|status NAME   pass-through to dinitctl
+NTSVC=/System/NT/system32/tm-ntsvc.exe
+
+services() {
+    all=0; tsv=0
+    for a in "$@"; do
+        case "$a" in --all) all=1 ;; --tsv) tsv=1; all=1 ;; *) echo "tmctl: unknown option $a" >&2; exit 2 ;; esac
+    done
+    seen=" "
+    dinitctl list 2>/dev/null | while IFS= read -r line; do
+        name=$(echo "$line" | cut -c12- | sed 's/ (.*//; s/ *$//')
+        case "$line" in
+            *"[{+}"*|*"[[+]"*) state=running ;;
+            *"{X}"*|*"[X]"*) state=failed ;;
+            *"{-}"*|*"[-]"*) state=stopped ;;
+            *) state=changing ;;
+        esac
+        case "$name" in nt-svc@*|nt-session|nt-services) tag=NT ;; *) tag=Linux ;; esac
+        if [ $tsv = 1 ]; then printf '%s\t%s\t%s\n' "$tag" "$name" "$state"
+        else printf '[%-5s] %-30s %s\n' "$tag" "$name" "$state"; fi
+    done
+    if [ $all = 1 ] && [ -x "$NTSVC" ]; then
+        supervised=$(dinitctl list 2>/dev/null | sed -n 's/.*nt-svc@\([^ ]*\).*/\1/p')
+        "$NTSVC" list 2>/dev/null | tr -d '\r' | while IFS="$(printf '\t')" read -r kind name state start display; do
+            case " $(echo $supervised) " in *" $name "*) continue ;; esac
+            [ "$kind" = nt-driver ] && tag=NT-driver || tag=NT-scm
+            if [ $tsv = 1 ]; then printf '%s\t%s\t%s\n' "$tag" "$name" "$state"
+            else printf '[%-9s] %-30s %-9s %s\n' "$tag" "$name" "$state" "$display"; fi
+        done
+    fi
+}
+
+case "$1" in
+    services) shift; services "$@" ;;
+    start|stop|status|restart) exec dinitctl "$@" ;;
+    *) echo "usage: tmctl services [--all|--tsv] | start|stop|status|restart NAME" >&2; exit 2 ;;
+esac

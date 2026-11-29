@@ -1,0 +1,10 @@
+# With the boot animation turned off (/NOGUIBOOT) the screen shows Dinit's
+# boot messages; once the Linux services are up this hands the screen to the
+# NT desktop (the kernel also does after three minutes). Without boot text it
+# changes nothing. It waits for nt-services, so the nt-svc@ services are
+# listed too (they start without waiting, so this adds little time).
+type = scripted
+command = /usr/sbin/tm-boot-text-off
+waits-for = linux-base
+waits-for = nt-services
+restart = false

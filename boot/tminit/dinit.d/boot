@@ -6,3 +6,5 @@
 type = internal
 waits-for = nt-session
 waits-for = linux-base
+waits-for = boot-text-off
+waits-for = nt-services
