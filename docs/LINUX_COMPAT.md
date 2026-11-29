@@ -44,6 +44,17 @@ builds it and gathers both). The build refuses a dynamic busybox without the
 loader, and a glibc-linked one. **[booted]**: Dinit's `busybox-install`, the
 busybox shell test (158/158) and Dinit boot run with the dynamic `/bin/busybox`.
 
+## Changes 2026-11-29 (tests `l42_fchmodat2.c` 12 checks, `l43_getpgid.c` 7 checks; the same binaries on Linux 7.3 are the reference, same answers)
+
+| # | Syscall | Status | Notes |
+|---|---|---|---|
+| 452 | fchmodat2 **[booted]** | done | New. `AT_SYMLINK_NOFOLLOW` on a symbolic link is `-EOPNOTSUPP` (as Linux, which cannot change a link's mode), on anything else it changes the file; `AT_EMPTY_PATH` changes the descriptor's file; unknown flags `-EINVAL`. apk uses it (with `/proc/self/fd/N` paths) to keep setuid bits; missing, apk reported "failed to preserve ... permission" |
+| 268 / 91 | fchmodat / fchmod | done | `/proc/self/fd/N` paths change the file the descriptor refers to (also for `O_PATH` descriptors) |
+| 92 / 93 / 260 | chown / fchown / fchownat | partial | A regular file's setuid bit is cleared on every chown, and setgid when group-execute is set, even when owner and group stay the same (-1/-1), as Linux; `/proc/self/fd/N` paths. Ownership is still not enforced beyond the existing rules |
+| 121 / 124 | getpgid / getsid | done | Were answering for the caller whatever pid was asked; now the given process, `-ESRCH` if there is none. Dinit's stop-on-timeout (signal to `-getpgid(pid)`) signalled Dinit's own group and stopped the boot |
+| 59 | execve of a Windows program **[booted]** | partial | An image starting with `MZ` on an NT drive starts an NT process; the Linux process stands in for it (output through pipes to fds 1 and 2, exit code as status, signals end it). Elsewhere `-ENOEXEC`. `docs/design/linux-pe-exec.md`, option `ENABLE_TM_LINUX_PE_EXEC` |
+| | descriptors 0-2 from an NT parent | partial | A Linux program started by an NT program gets the parent's standard handles when they are pipes, files or `\Device\Null` (not consoles) |
+
 ## System calls added 2026-11-13/14 (test `l9_sys.c`, `l10_memfd.c`; same binaries on Linux 7.3 are the reference)
 
 | # | Syscall | Status | Notes |
@@ -336,7 +347,7 @@ Added or changed for it (each was a failing check first):
 | 130 | rt_sigsuspend | done | New. The old mask comes back when the handler returns |
 | 13 / 14 / 15 | rt_sigaction / rt_sigprocmask / rt_sigreturn | partial | Handlers run for signals from other processes, `SIGCHLD`, `SIGPIPE` and CPU faults, at any time (also while the target runs user code). `SA_RESTART` restarts `read`, `write`, `readv`, `writev`, `wait4`, `waitid`. No queueing; `sigaltstack` and `SA_ONSTACK` work; `siginfo` has `si_code`, `si_pid`, `si_uid`, `si_status` |
 | 1 / 20 | write / writev | done | `-EPIPE` now also raises `SIGPIPE` |
-| 22 / 293 | pipe / pipe2 | done | Blocking reads and writes wait for as long as the other end exists (was: gave up after 1 s). A blocking write returns when everything is written. `O_NONBLOCK` gives `-EAGAIN`. Signals interrupt the wait (`-EINTR`) |
+| 22 / 293 | pipe / pipe2 | done | 2026-11-28: `O_CLOEXEC` now marks both ends close-on-exec (was ignored: no pipe end was ever closed by `execve`, so Dinit never saw a service's exec succeed) and `O_NONBLOCK` makes both ends non-blocking (was ignored too); unknown flags `-EINVAL`; test `l41_pipe_cloexec.c` (9/9 on Linux 7.3 and TimeOS). Blocking reads and writes wait for as long as the other end exists (was: gave up after 1 s). A blocking write returns when everything is written. `O_NONBLOCK` gives `-EAGAIN`. Signals interrupt the wait (`-EINTR`) |
 | 59 | execve | partial | `#!` scripts (interpreter, one optional argument, up to 4 levels). Still static ELF only |
 | 2 / 257, 4, 21, 80, ... | every path lookup | done | Symbolic links are followed (40 at most, `-ELOOP`); `lstat`, `readlink`, `unlink`, `rename`, `rmdir` and `AT_SYMLINK_NOFOLLOW` act on the link itself. A file in the middle of a path gives `-ENOTDIR` |
 | 89 / 267 | readlink / readlinkat | done | 267 is new |
@@ -537,6 +548,9 @@ These rows replace the earlier ones for the same calls.
 | | `/dev/ptmx`, `/dev/pts/N` (pseudo terminals) **[booted]** | done | 2026-11-20, test `l26_pty.c` (20/20 on Linux 7.3 and TimeOS). A master is an open file of `/dev/ptmx` (or a char 5:2 node); the slave stays locked until `unlockpt` (`-EIO`), `TIOCGPTN`, `TIOCSPTLCK`/`TIOCGPTLCK`, `TIOCGPTPEER`, `TIOCSWINSZ` (SIGWINCH to the foreground job), `FIONREAD`, termios; the line discipline is the one of `tmabi_linux_tty.c`; a session leader opening a slave without `O_NOCTTY` gets it as controlling terminal; master read after the last slave closed `-EIO`; numbers are the lowest free, as devpts. Not yet: packet mode (`TIOCPKT` on: `-EINVAL`) |
 | | `/dev/tty0`..`/dev/tty63` (virtual consoles), `VT_*`/`KD*` ioctls **[booted]** | partial | 2026-11-28, test `l39_vt.c` (93/93 on Linux 7.3 and TimeOS, same list), `docs/design/linux-vt.md`. `VT_GETSTATE`, `VT_OPENQRY`, `VT_GETMODE`/`VT_SETMODE` (`VT_PROCESS` with release/acquire signals), `VT_RELDISP`, `VT_ACTIVATE`, `VT_SETACTIVATE`, `VT_WAITACTIVE`, `VT_DISALLOCATE`, `VT_LOCKSWITCH`/`VT_UNLOCKSWITCH`, `VT_GETHIFONTMASK`, `KDGETMODE`/`KDSETMODE`, `KDGKBMODE`/`KDSKBMODE`, `KDGKBTYPE`; permission rules; Ctrl+Alt+F1..F12; `/sys/class/tty/tty0/active`. seatd works on it. Not yet: text on the consoles (writes are dropped, as with Linux's dummy console), `VT_RESIZE`, `VT_WAITEVENT`, LED and keymap ioctls (`-ENOTTY`) |
 | | `/proc/PID/stat` `tty_nr`, `tpgid` | done | 2026-11-28: the session's controlling terminal (4:N for consoles, 136:N for `/dev/pts/N`) and its foreground group; was always 0 and -1 |
+| | `/dev/dri/card0` atomic (`DRM_IOCTL_MODE_ATOMIC`, `DRM_CLIENT_CAP_ATOMIC`) | done | 2026-11-28, test `l40_atomic.c` (42/42 on Linux 7.3 simpledrm and TimeOS). Fences refused (`-EINVAL`) until sync_file exists |
+| | text on `/dev/tty2`..`/dev/tty63` | partial | 2026-11-28, Linux console control sequences, US keyboard, 8x13 Latin-1 font; UEFI boots only; test `tests/alpine/console.sh` |
+| 23 / 270 | select / pselect6, poll: process ended while waiting | done | 2026-11-28: a thread being terminated now leaves the wait (was: spun in the kernel forever, evtest bug) |
 | 103 | syslog (`dmesg`) **[booted]** | done | test `l27_syslog.c`. A kernel log of messages for Linux (boot banner, system calls not implemented, seccomp kills) in Linux's record format; `READ`, `READ_ALL`, `READ_CLEAR`, `CLEAR`, `SIZE_UNREAD`, `SIZE_BUFFER`, `CONSOLE_*`. TimeOS's own debug output is not in it |
 | 125 / 126 | capget / capset **[booted]** | partial | test `l28_caps_mlock.c`. Versions 1-3 (bad version: `-EINVAL` with the preferred one written back), probing; root has all 41 capabilities; capset may drop (raising is `-EPERM`), kept per process, shared by fork, full again after execve. **Not enforced** until users exist |
 | 149-152 / 325 | mlock, munlock, mlockall, munlockall, mlock2 **[booted]** | done | Pages locked with `NtLockVirtualMemory` (the working set minimum is raised for them); `MLOCK_ONFAULT` locks at once; `MCL_FUTURE` locks later mappings; unmapped `-ENOMEM` |

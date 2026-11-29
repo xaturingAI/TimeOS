@@ -1,6 +1,173 @@
 # TimeOS Status
 
-## Current status (2026-11-28, latest): virtual consoles, Ctrl+Alt+Fn switching, seatd
+## Current status (2026-11-29, latest): NT services under Dinit, Task Manager services tab, boot messages
+
+**Problem:** owner's order: fix the two bugs found last time (apk's "failed to preserve
+permission", Dinit stopping the boot when a service times out); NT services in Dinit shown
+both ways (one service each with an NT tag, and a full list); Task Manager with a Dinit back
+end; Dinit-style boot messages when the boot animation is off. For how Dinit runs Windows
+programs the owner chose "a Linux process runs the .exe".
+
+**Done** (uncommitted)
+- **apk permission bug** (`tmabi_linux.c`, `tmabi_linux_at.c`): `fchmodat2` was missing,
+  `chmod` of `/proc/self/fd/N` did not reach the file, and `chown` did not clear setuid as
+  Linux does. Test `l42_fchmodat2.c`. apk now installs D-Bus's setuid helper itself.
+- **Dinit stopping the boot** (`tmabi_linux_process.c`): `getpgid`/`getsid` answered for
+  the caller whatever pid was asked, so Dinit's stop-on-timeout signalled its own group.
+  Test `l43_getpgid.c`.
+- **Windows programs from Linux** (`tmabi_linux_pexec.c`, `docs/design/linux-pe-exec.md`,
+  option `ENABLE_TM_LINUX_PE_EXEC`): `execve` of an `.exe` on an NT drive starts the NT
+  process; the Linux process stands in for it (output, exit code, signals). The other
+  way, a Linux program started by an NT program gets the NT pipes/files as fds 0-2.
+  `/System/NT` links to the system root's `Windows` folder.
+- **NT services under Dinit** (`docs/design/dinit-init.md` stage 3): `tm-ntsvc.exe`, the
+  Dinit template `nt-svc@NAME`, the `nt-services` service starting one per auto-start NT
+  service, `tmctl services [--all] [--tsv]` with `[Linux]`/`[NT]`/`[NT-scm]`/`[NT-driver]`
+  tags.
+- **Task Manager "Services" tab** (`base/applications/taskmgr/svcpage.c`, `taskmgr
+  /services`): Dinit's services and every NT service and driver, with Start, Stop and
+  Refresh through `tmctl`.
+- **Boot messages** (`tmabi_linux_vtcon.c`, `bootloader/image`, `bootcd.ini`): a second
+  boot menu entry "TimeOS (boot messages, no animation)" (`NOGUIBOOT`); the screen shows
+  Dinit's `[  OK  ]` lines until `linux-base` is up, then the NT desktop. Two fixes on
+  the way: UEFI boots through the TimeOS boot manager's BCD, not `bootcd.ini`, so the
+  entry had to go there too; and the kernel now records `NOGUIBOOT` when it parses its
+  options (`TmInitNoGuiBoot`), because the loader block is freed before the display is
+  found.
+- **conhost error dialogs** (found by the screenshots): every Windows program started
+  from Linux tried to create a console (`ConsoleHandle` -1 means "allocate" in TimeOS's
+  Wine-derived console code), and the conhost failed with 0xc0000142 early in boot. Now
+  -4 (no console, inherited by its console children, so `cmd /c a | b` keeps its pipes).
+- Test harness: `tests/display/shot.py` selects UEFI boot menu entries (the boot manager
+  shows its menu only after a first key) and `TM_BOOT_DELAY`; `tests/alpine/run.sh`
+  `TM_ALPINE_START` runs a command on the NT side before the test.
+
+**Verified**
+- `l42_fchmodat2` 12/12, `l43_getpgid` 7/7, `l41_pipe_cloexec` 9/9: same on Linux 7.3 (host)
+  and TimeOS. `tests/alpine/apk-perm.sh`: apk installs the setuid helper, bit kept.
+- `tests/alpine/nt-services.sh` (`--uefi`, `TM_ALPINE_START='start "" taskmgr.exe
+  /services'`): 15/15 (cmd echo, exit code, stderr, SIGTERM ends the NT process, `.exe`
+  outside an NT drive refused, `tm-ntsvc`, 16 `nt-svc@` services running in `dinitctl`,
+  `tmctl` tags/`--all`/`--tsv`, pipes NT to Linux and Linux to NT), no 0xc0000142 in the
+  log; the Task Manager screendump shows the Services tab with every service running.
+- `tests/alpine/boot-text.sh` (`--boot-entry 1`): 1/1, the screendump shows Dinit's
+  `[  OK  ]` list, the next one the NT desktop with no error dialog.
+- `boot-services` 10/10, `dinit-services` 8/8, `nt-pipe` 3/3, `console` 7/7, full
+  `tests/linux-abi/run.sh` PASS.
+- `seat.sh` 20/21 and `wayland-drm.sh` 11/12 with the default 2 GiB: apk runs out of
+  memory extracting `libLLVM.so` (Alpine's Weston now pulls in llvm22-libs, 347 MiB
+  of packages into the in-memory root, plus the 16 NT service watchers). Weston itself
+  ran and every display check passed. With 3 GiB `seat.sh` is 21/21. To do: the tests'
+  default memory, or a disk-backed root.
+- Fixed during the runs: `nt-services` raced `busybox-install` (its script needs
+  `/bin/sh`); it now waits for `linux-base`, and `boot-text-off` waits for `nt-services`.
+
+**Not yet:** the SCM still auto-starts NT services itself (Dinit watches them; one owner is
+next); no `depends-on` from `DependOnService`; Windows GUI programs started from Linux get
+no usable desktop (Task Manager must be started from the NT side); NT console programs run
+from Linux get `\Device\Null` as input.
+
+**Next:** elogind (KDE, SDDM), Mesa llvmpipe; then glibc, apt and pacman; Bedrock later.
+
+## Earlier (2026-11-29): Dinit starts the Wayland session services; three kernel bugs fixed
+
+**Problem:** owner's order: fix the problem found last time (Win32 low-level keyboard hook
+stalling NT input), then have Dinit start real Linux services at boot for Wayland, then
+glibc/apt/pacman, Bedrock later.
+
+**Done** (uncommitted, on top of the previous entry's work)
+- **Hook stall:** not reproducible. A Win32 `WH_KEYBOARD_LL` hook program, with the NT
+  desktop shown and with a text console shown, and the exact earlier configuration
+  three more times: no stall (`tests/alpine/hook-ticks.sh`). Likely the same root cause
+  as below (leaked pipe ends or the dentry race), not win32k.
+- **pipe2 ignored its flags** (`tmabi_linux.c`, `tmfs_pipe.c`): `O_CLOEXEC` never marked
+  the ends close-on-exec and `O_NONBLOCK` never made them non-blocking. Every Dinit
+  `process` service timed out (Dinit waits for its close-on-exec status pipe to close at
+  `exec`), and every program inherited pipe ends it should not have. Unknown flags now
+  `-EINVAL`. Test `l41_pipe_cloexec.c` (9/9 on Linux 7.3 and TimeOS, in the suite).
+- **TMFS dentry use-after-free** (`tmfs_dentry.c`, `tmfs_inode_ops.c`): lookups and
+  directory add/remove changed a dentry's reference count without atomic operations
+  while other paths used them; with several processes on two CPUs a count reached zero
+  while the dentry was still in its directory, which was freed and then walked (page
+  fault in `TmfsLookupCachedDentry`, or bugcheck 0x4A when it happened under the
+  directory lock). Seen twice once udevd, dbus and seatd ran from boot; none since.
+- **Dinit session services** (`boot/tminit/dinit.d`, `with-busybox/linux-base`, LinuxBase
+  package `alpine-session`): `alpine-session` (the Alpine root, with eudev, D-Bus,
+  seatd and D-Bus's launch helper installed by apk on the build host in a user namespace,
+  so the boot only unpacks it), `udevd`, `udev-trigger`, `dbus` (system bus), `seatd`,
+  all `waits-for` of `linux-base`. Logs in `/tmp/<service>.log`. `tests/alpine/seat.sh`
+  uses the seatd Dinit started.
+
+**Verified**
+- `tests/alpine/boot-services.sh`: 10/10 (`dinitctl` shows nt-session, linux-base,
+  busybox-install, alpine-session, udevd, udev-trigger, dbus, seatd started; udev tags the
+  keyboard; the system bus answers `ListNames`; seatd socket and group).
+- `seat.sh` 21/21, `console.sh` 7/7, `wayland-drm.sh` 12/12, `l41` 9/9, full
+  `tests/linux-abi/run.sh` PASS (one run had the known `l9sys` rseq timing failure;
+  the rerun passed).
+
+**Found, not fixed:** apk installing D-Bus's setuid launch helper on TimeOS gets
+"failed to preserve ...: permission 1 error" (EPERM from some call in the chmod/chown
+path; needs strace, i.e. ptrace). Avoided by preinstalling the helper. A Dinit `process`
+service whose start times out stops `linux-base` and `boot` in `dinitctl` (a quick
+failure does not); to look at.
+
+**Next:** elogind (KDE, SDDM), Mesa llvmpipe; owner decisions on NT services in Dinit,
+task manager back end and boot text (see the report of 2026-11-29).
+
+## Earlier (2026-11-28): text consoles, atomic modesetting, evtest bug fixed
+
+**Problem:** the owner asked for the four open items of the virtual console work: text on
+the consoles, a test that NT gets no keys while Linux is on the screen, the KDE
+prerequisites (atomic modesetting first), and the evtest SIGTERM bug.
+
+**Done** (branch `phase-wayland-3-consoles`)
+- **evtest bug fixed** (`tmabi_linux_signal.c`): a process killed by a default-action
+  signal while blocked in `select()` on an evdev device never ended: the select loop only
+  stopped for a pending Linux signal, and the NT termination made every sleep return at
+  once, so the thread spun in the kernel (even `kill -9` did not help). Found with
+  `tests/alpine/evtest-term.sh` and a 15-line reproducer (evtest installs its SIGTERM
+  handler only with `--grab`). `TmLinuxSignalPendingForCurrent` now also reports a
+  terminating thread, which ends every wait loop that checks it.
+- **Atomic modesetting** (`tmabi_linux_drm.c`, `docs/design/linux-drm.md` step 3):
+  `DRM_CLIENT_CAP_ATOMIC`, the atomic properties of plane/CRTC/connector as simpledrm
+  has them (with `IN_FORMATS`, `FB_DAMAGE_CLIPS`, `PASSIVE_VRR_DISABLED`), kernel-owned
+  mode and format blobs, `DRM_IOCTL_MODE_ATOMIC` with test-only, non-blocking flips with
+  events, mode sets, power off (ACTIVE 0), disable and simpledrm's error rules. Alpine's
+  Weston now reports "DRM: supports atomic modesetting" and uses it.
+- **Text consoles** (`tmabi_linux_vtcon.c`, `docs/design/linux-vt.md`): consoles 2 to 63
+  show their text (8x13 font, 160x61 on 1280x800) with the Linux console's control
+  sequences (cursor moves, erase, insert/delete, scroll regions, colours, reverse, cursor
+  reports), a US keyboard (Shift, Ctrl, Alt, Caps Lock, arrows, function keys) and
+  `TIOCGWINSZ` of the console size. Console 1 stays the NT desktop.
+- **Input hiding measured**: `tests/ntkeys/ntkeys.c` (Win32 probe started by the Alpine
+  launcher) counts Q presses win32k sees.
+
+**Verified**
+- `l40_atomic.c` (`tests/display/run.sh --test l40_atomic`): 42/42 on Linux 7.3 simpledrm
+  and on TimeOS, same answers, same property lists, screen checks ok on both.
+- `tests/alpine/console.sh --uefi`: 7/7. A shell on `/dev/tty3`, Ctrl+Alt+F3 shows it,
+  `touch /tmp/typed` and `echo Hi` typed through QEMU run, screendumps show prompt,
+  colours and output; NT gets no keys while the console shows and gets them again on
+  console 1.
+- `tests/alpine/seat.sh`: 21/21 (seatd, Weston as a user with atomic modesetting,
+  Ctrl+Alt+F1/F2, NT key count unchanged while Weston shows).
+- `tests/alpine/evtest-term.sh`: sleep, `cat` on evdev, select on evdev and evtest all
+  end on SIGTERM.
+- Regressions: `l39_vt` 93/93 identical to Linux, `l36_evdev` 0 failures, `l37_drm`
+  0 failures, `wayland-drm.sh` 12/12, full `tests/linux-abi/run.sh` PASS.
+
+**Found, not fixed:** a Win32 low-level keyboard hook (`WH_KEYBOARD_LL`) stalls win32k's
+input and the NT console output on TimeOS; the probe polls instead.
+
+**Not yet:** cmd itself as a console (NT console host on a text console), keymaps other
+than US, Unicode beyond Latin-1, Mesa (GBM, render node, dma-buf), logind/elogind and
+D-Bus services at boot, Linux services under Dinit (`linux-base` is still empty).
+
+**Next:** Linux session services under Dinit (eudev, D-Bus system bus, seatd, then
+elogind), then Mesa llvmpipe, then KWin.
+
+## Earlier (2026-11-28): virtual consoles, Ctrl+Alt+Fn switching, seatd
 
 **Problem:** next step after Weston on the screen (owner: "work on the next steps"):
 session switching like Linux virtual terminals (approved in `linux-drm.md`), input

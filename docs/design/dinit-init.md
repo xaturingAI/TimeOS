@@ -8,6 +8,14 @@ notification; stopping a service and reacting to its exit are not verified.
 Stage 3 (one Dinit service per NT service) is a proposal and needs owner
 approval before coding.
 
+**Update (2026-11-29):** stage 1 now runs real services (udevd, D-Bus,
+seatd, from `alpine-session`) and stage 3 is implemented: the owner chose
+"a Linux process runs the `.exe`" (option 1 below, `linux-pe-exec.md`), both
+service views (one `nt-svc@NAME` per NT service, tagged, plus a full list
+with `tmctl services --all`), a Task Manager "Services" tab on the same
+back end, and boot messages when the boot animation is off. See "Stage 3 as
+built" at the end of section 3.
+
 Dinit (https://github.com/davmac314/dinit, Apache-2.0, version 0.23.0) runs on
 TimeOS as an unmodified Linux ELF program. This document covers where it sits
 in the boot, how it relates to the NT session and NT services, and what the
@@ -89,6 +97,28 @@ Linux process to the NT boot volume yet. This goes away with the Layout E
 store on disk (Phase 8).
 
 ### Stage 1: Dinit supervises Linux services (needs ladder L2 and part of L4)
+
+**2026-11-28: real services at boot.** With busybox and the LinuxBase
+packages `alpine` and `alpine-session` in the image, `linux-base`
+(`with-busybox/linux-base`) waits for:
+
+```
+alpine-session   scripted: the Alpine root (eudev, dbus, seatd preinstalled at
+                 build time) unpacked, /run/dbus, /run/udev, machine-id
+udevd            process: eudev's udevd           depends-on alpine-session
+udev-trigger     scripted: trigger + settle         depends-on udevd
+dbus             process: the D-Bus system bus     depends-on alpine-session
+seatd            process: seatd -g seat            depends-on alpine-session
+```
+
+Each is a `waits-for` of `linux-base`, so a missing piece does not hold up
+the boot. Logs go to `/tmp/<service>.log`. `tests/alpine/boot-services.sh`
+checks `dinitctl` status, a udev-tagged keyboard, a call on the system bus
+and the seatd socket (10/10). Two things had to be fixed on the way:
+`pipe2` ignored `O_CLOEXEC`, so no `process` service ever finished starting
+(Dinit waits for its close-on-exec status pipe to close at `exec`); and
+installing the packages at boot took over five minutes (eudev's hardware
+database), so they are installed on the build host instead.
 
 Dinit needs these from the Linux personality. Status as of this document:
 
@@ -273,6 +303,48 @@ top of the pinned upstream version, not as a fork:
 - stage 3, optional: a `nt-service` service type that calls the helper
   internally, if the three-line service files above turn out to be too clumsy.
 
+### Stage 3 as built (2026-11-29)
+
+- `tm-ntsvc.exe` (`base/applications/cmdutils/tm-ntsvc/`): `start`, `stop`,
+  `watch`, `status`, plus `list` (one line per service and driver, tab
+  separated: kind, name, state, start type, display name) and `list-auto`
+  (the auto-start services). Its output is binary (no CR) so Linux tools can
+  read it.
+- `/etc/dinit.d/nt-svc` is a Dinit template: `nt-svc@EventLog` runs
+  `/System/NT/system32/tm-ntsvc.exe watch EventLog` (with `$1`), stop
+  command `tm-ntsvc.exe stop`, depends on `nt-session`. `/System/NT` links
+  to the system root's `Windows` folder.
+- `nt-services` (scripted, `/usr/sbin/tm-nt-services`) asks `tm-ntsvc
+  list-auto` (retrying until the SCM answers) and starts one
+  `nt-svc@NAME` per auto-start service with `dinitctl start --no-wait`.
+  It waits for `linux-base` (the script needs `/bin/sh` from
+  `busybox-install`), and the `boot` service waits for it, so `dinitctl
+  list` shows every NT service next to the Linux ones.
+- `tmctl services` (`/usr/bin/tmctl`) prints Dinit's services with tags:
+  `[Linux]` for Linux services, `[NT]` for `nt-svc@` ones; `--all` adds
+  every service and driver the SCM knows (`[NT-scm]`, `[NT-driver]`) and
+  `--tsv` gives tab-separated output for programs. `tmctl start|stop|status`
+  pass through to `dinitctl`.
+- Task Manager has a fourth tab, "Services" (`taskmgr /services` opens it):
+  name, type tag and state from `tmctl services --all --tsv`, with Refresh,
+  Start and Stop buttons that call `tmctl`. It runs `tmctl` with the
+  staged busybox sh through a pipe.
+- Not done: the SCM still auto-starts its services itself; Dinit watches
+  them (one owner is the next step: `ScmAutoStartServices` skipped when
+  Dinit owns NT services). `depends-on` lines from `DependOnService` are not
+  generated yet.
+
+### Boot messages instead of the boot animation (2026-11-29)
+
+The boot menu has a second entry, "TimeOS (boot messages, no animation)"
+(BCD `DisableBootDisplay`, the kernel option `NOGUIBOOT`; the same for
+FreeLoader's `bootcd.ini`). With it the kernel shows console 1 as a Linux
+text console from the moment the display is found and copies what Dinit
+writes to the console (`[  OK  ] service`, `[STOPPD] service`) onto it,
+like a Linux system booting without a splash screen. When the `boot-text-off`
+service runs (it waits for `linux-base` and `nt-services`), or after 180 seconds, the screen
+goes to the NT desktop. Test: `tests/alpine/boot-text.sh`.
+
 ## 4. Build
 
 | Piece | Where |
@@ -323,7 +395,7 @@ Still open:
   tests; switching the default is a one-line change in `sdk/cmake/config.cmake`
   and `sdk/cmake/rosconfig.def`.
 - Stage 3: approve or change the plan, and pick how a Linux process starts a
-  PE helper.
+  PE helper. (Decided 2026-11-29: a Linux process runs the `.exe`.)
 
 ## 6. A read-only Linux `/usr`: where it matters (owner question, 2026-11-12)
 

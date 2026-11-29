@@ -33,6 +33,12 @@ seatd runs, and Weston runs as an ordinary user through it
 (`tests/alpine/seat.sh`), switching away with Ctrl+Alt+F1 and back with
 Ctrl+Alt+F2.
 
+Step 3 atomic part (2026-11-28): `DRM_CLIENT_CAP_ATOMIC` and
+`DRM_IOCTL_MODE_ATOMIC` as Linux 7.3 simpledrm has them, checked by
+`tests/linux-abi/l40_atomic.c` (42/42 on both, `tests/display/run.sh --test
+l40_atomic`). Fences (`IN_FENCE_FD` other than -1, `OUT_FENCE_PTR`) are
+refused with `-EINVAL` until sync_file exists. Weston uses atomic now.
+
 ## Why
 
 Every Linux compositor that drives a screen (Weston's DRM backend, KWin

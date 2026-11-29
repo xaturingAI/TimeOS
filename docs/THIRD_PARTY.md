@@ -205,3 +205,20 @@ was copied.
 - Device numbers 4:0 to 4:63 and the pseudo-terminal numbering in `tty_nr` from `Documentation/admin-guide/devices.txt`; `/sys/class/tty/tty0/active` from a Linux 7.3 machine.
 - Switching rules, permissions and error numbers from `ioctl_vt(2)`, `ioctl_console(2)` and behaviour observed on Linux 7.3 with `tests/linux-abi/l39_vt.c` (`tests/vt/run.sh`).
 - seatd (MIT, https://git.sr.ht/~kennylevinsen/seatd) was read to learn which calls a seat manager makes; none of its code is in the tree. Alpine's seatd package is installed at test time by `tests/alpine/seat.sh`.
+
+## Console font and atomic modesetting (2026-11-28)
+
+- `ntoskrnl/tmabi/tmabi_linux_font.h`: the 8x13 glyphs already in the tree in `drivers/base/bootvid/fontdata.c` (misc-fixed 8x13 by Markus Kuhn, public domain), copied as a table for the text consoles.
+- `tmabi_linux_vtcon.c`: the Linux console's control sequences from `console_codes(4)` and the `linux` terminfo entry; no code copied.
+- `tmabi_linux_drm.c` atomic modesetting: `struct drm_mode_atomic`, `DRM_MODE_ATOMIC_*` flags, `DRM_MODE_PROP_ATOMIC`/`OBJECT`/`SIGNED_RANGE`, `struct drm_format_modifier_blob` from UAPI `drm/drm.h`, `drm/drm_mode.h` (MIT); property names, ranges and error numbers as observed on Linux 7.3 simpledrm with `tests/linux-abi/l40_atomic.c`.
+- `tests/ntkeys/ntkeys.c`: Win32 API only, built with mingw-w64 at test time.
+
+## Alpine session packages (2026-11-28)
+
+`LinuxBase/applications/alpine-session`: Alpine Linux v3.24 packages eudev 3.2.14-r6 (GPL-2.0), udev-init-scripts 35-r1, libblkid 2.42.3-r1, libeconf 0.8.3-r0, kmod-libs 34.2-r1, xz-libs 5.8.4-r0, zstd-libs 1.6.0-r1, dbus 1.16.2-r2 and dbus-libs (AFL-2.1 OR GPL-2.0), libexpat 2.11.0-r0 (MIT), seatd 0.9.3-r0 (MIT), downloaded with sha256 checks at build time and installed unchanged into a copy of the minirootfs by Alpine's apk; never committed. Sources: aports tag v3.24.4. An image that is passed on must carry the sources (SOURCES.txt next to the archive).
+
+## NT services in Dinit, PE exec, fchmodat2 (2026-11-29)
+
+- `tmabi_linux.c`/`tmabi_linux_at.c` `fchmodat2` (number 452, `AT_SYMLINK_NOFOLLOW`, `AT_EMPTY_PATH`): from the UAPI header `asm-generic/unistd.h` and `linux/fcntl.h` (Linux 7.3, `GPL-2.0 WITH Linux-syscall-note`) and the `fchmodat(2)` man page; errno and setuid-clearing rules observed on Linux 7.3 with `tests/linux-abi/l42_fchmodat2.c`. Which calls apk makes was seen by running apk-tools 3.0.9 (GPL-2.0-only) on Linux; no apk code is used.
+- `tmabi_linux_pexec.c`: the console handle value -4 (`CONSOLE_HANDLE_SHELL_NO_WINDOW`) is the constant already in the tree's Wine-derived `sdk/include/wine/condrv.h` (LGPL-2.1-or-later); the command-line quoting follows Microsoft's documented C runtime rules ("Parsing C command-line arguments"). No Wine or WSL code is copied.
+- `base/applications/cmdutils/tm-ntsvc`, `boot/tminit/scripts/tmctl`, `tm-nt-services`, `tm-boot-text-off`, Task Manager's `svcpage.c`: written for TimeOS against the documented Win32 service API and Dinit's `dinitctl` command line (Dinit is Apache-2.0; no Dinit code is used).

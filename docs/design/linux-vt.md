@@ -84,11 +84,42 @@ Linux source is used.
 - `/proc/PID/stat` now gives the controlling terminal (`tty_nr`) and its
   foreground group (`tpgid`) for consoles and pseudo-terminals.
 
+## Text consoles (2026-11-28)
+
+`tmabi_linux_vtcon.c`: consoles 2 to 63 show their own text when they are
+active and in `KD_TEXT`; console 1 stays the NT desktop. Each console has a
+cell buffer (the screen size divided by the 8x13 font: 160x61 on 1280x800,
+also its `TIOCGWINSZ`), a parser for the Linux console's control sequences
+(CR/LF/BS/TAB, `ESC 7/8/c/D/E/M`, CSI `A B C D E F G H J K L M P @ X d f
+m r s u n c`, `?25h/l`, UTF-8 shown as Latin-1 or `?`) and is drawn by the
+DRM device's copy thread, so it needs the UEFI frame buffer. Keys go to the
+active console's terminal with a US layout when its keyboard mode is
+`K_XLATE`/`K_UNICODE` (Shift, Ctrl, Alt as ESC prefix, Caps Lock, arrows and
+editing keys, F1-F12 as the Linux console sends them). Cursor position and
+device attribute reports are answered. Since a console is "Linux on the
+screen", NT gets no keys while it shows.
+
+The owner's cmd-on-F-keys idea builds on this: a console whose front end is
+an NT console host instead of a Linux shell.
+
+## Boot messages on console 1 (2026-11-29)
+
+When the kernel is started with `NOGUIBOOT` (boot menu entry "TimeOS (boot
+messages, no animation)"; BCD `DisableBootDisplay`), console 1 is a text
+console from the moment the DRM device finds the frame buffer until the
+NT desktop takes over: the kernel copies what is written to `/dev/console`
+(Dinit's `[  OK  ] service` lines) onto it, adding a carriage return before
+each line feed. The `boot-text-off` Dinit service (it writes `boot-text off`
+to `/dev/tminit` once `linux-base` is up) or a 180-second limit ends it, and
+console 1 is the NT desktop again. The option is read when the kernel parses
+its load options (`TmInitNoGuiBoot`), since the loader block is gone by the
+time the display is found. Test: `tests/alpine/boot-text.sh` (the screen
+shows Dinit's list, then the NT desktop).
+
 ## Not yet
 
-- Text on the consoles: the owner's plan to show cmd (and Linux logins) as
-  text consoles on F1 to F9 builds on this; until then a console without a
-  Linux session shows the NT desktop.
+- cmd (the NT console host) as a console's front end; keymaps other than
+  US; fonts other than the 8x13 Latin-1 one.
 - `VT_RESIZE`, `VT_WAITEVENT`, LED and keymap ioctls (`-ENOTTY`, logged).
 - elogind/logind for KDE and SDDM.
 
@@ -96,6 +127,9 @@ Linux source is used.
 
 - `tests/linux-abi/l39_vt.c` with `tests/vt/run.sh`: Linux 7.3 in QEMU and
   TimeOS, same checks, Ctrl+Alt+F2 typed through the QEMU monitor.
+- `tests/alpine/console.sh` (`--uefi`): a shell on console 3, typed
+  commands run, screendumps; NT key count unchanged while the console shows.
+- `tests/ntkeys/ntkeys.c`: Win32 probe counting the Q presses win32k sees.
 - `tests/alpine/seat.sh` (`tests/alpine/run.sh --script seat.sh --uefi`):
   Alpine's seatd and Weston as an ordinary user on console 2; Ctrl+Alt+F1
   (handled by Weston and seatd) brings the NT desktop back, Ctrl+Alt+F2
